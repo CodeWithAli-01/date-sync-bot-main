@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reviewedRows} from '../reviewed-export.mjs';
+const group='123@g.us';
+const ids=Array.from({length:15},(_,n)=>`false_${group}_id${n}_sender@lid`);
+const review=()=>({diagnosticVersion:2,validObservation:true,groupId:group,selectedDate:'2026-11-13',cachedImages:15,observedImages:9,records:ids.map((id,n)=>({id,observedInChat:n<9}))});
+const rows=()=>[['Message Time','Message Type','Message Body','Message Id'],...ids.map((id,n)=>['2026-11-13 10:00:00','chat','【IMAGE】',id]),['2026-11-14','chat','【IMAGE】','nextday'],['2026-11-13','location','location','loc']];
+test('exact reviewed IDs retain9 of15, same times do not infer identity, other dates/location preserved',()=>{const input=rows(),r=reviewedRows(input,review());assert.equal(r.selectedImages,9);assert.equal(r.excludedImages,6);assert.equal(r.rows.length,12);assert.equal(input.length,18);assert.equal(r.rows.at(-2)[3],'nextday');assert.equal(r.rows.at(-1)[3],'loc');});
+test('reject zero or old observations',()=>{for(const r of [{...review(),diagnosticVersion:1},{...review(),validObservation:false},{...review(),observedImages:0}])assert.throws(()=>reviewedRows(rows(),r));});
+test('reject wrong group, repeated and missing IDs instead of guessing',()=>{const r=review();r.groupId='other@g.us';assert.throws(()=>reviewedRows(rows(),r));const b=review();b.records[1].id=b.records[0].id;assert.throws(()=>reviewedRows(rows(),b));assert.throws(()=>reviewedRows(rows().filter((_,n)=>n!==1),review()));});
+test('reject new unreviewed same-day image and wrong date',()=>{assert.throws(()=>reviewedRows([...rows(),['2026-11-13','image','【IMAGE】','unknown']],review()));assert.throws(()=>reviewedRows(rows(),{...review(),selectedDate:'2026-11-12'}));});

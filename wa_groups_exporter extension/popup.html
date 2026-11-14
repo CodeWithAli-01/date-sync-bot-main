@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>WhatsApp Group Exporter</title>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"
+          ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+            <path d="M14 3v6h6M8 13h8M8 17h8" /></svg
+        ></span>
+        <div>
+          <h1>Group exports</h1>
+          <small>WhatsApp to Excel · v11.6.0</small>
+        </div>
+      </div>
+      <button id="wa" class="secondary" type="button">Open WhatsApp</button>
+    </header>
+    <main>
+      <div class="connection-line"><span id="connection">Checking connection…</span></div>
+      <div id="status" class="status" role="status">Checking WhatsApp connection…</div>
+      <section aria-labelledby="groups-heading">
+        <div class="section-head">
+          <h2 id="groups-heading">Groups</h2>
+          <button id="refresh" type="button" class="textbutton">Scan groups</button>
+        </div>
+        <div class="searchline">
+          <label class="sr-only" for="search">Search WhatsApp groups</label
+          ><input id="search" type="search" placeholder="Search groups…" /><span id="counter"
+            >0 groups</span
+          >
+        </div>
+        <div class="allline">
+          <label><input type="checkbox" id="all" /> Select all shown</label
+          ><span id="chosen">0 selected</span>
+        </div>
+        <div id="groups" class="groups">
+          <div class="empty">Your saved groups will appear here.</div>
+        </div>
+        <p class="range-tip">Use <strong>Shift + click</strong> to select a range.</p>
+      </section>
+      <section aria-labelledby="dates-heading">
+        <div class="section-head">
+          <h2 id="dates-heading">Date range</h2>
+          <span class="hint">Saved automatically</span>
+        </div>
+        <div class="dates">
+          <label>From<input id="from" type="date" /></label
+          ><label>To<input id="to" type="date" /></label>
+        </div>
+        <fieldset class="filters">
+          <legend class="sr-only">Include message types</legend>
+          <label><input id="image" type="checkbox" checked /> Image messages</label
+          ><label><input id="location" type="checkbox" checked /> Locations</label
+          ><label><input id="text" type="checkbox" checked /> Text</label>
+        </fieldset>
+      </section>
+      <details class="review-panel">
+        <summary>Manual photo review <span class="hint">Optional</span></summary>
+        <p class="help">
+          Photo exports automatically exclude WhatsApp HD replacement uploads. Import a full-day review only to select specific observed photos.
+        </p>
+        <label class="file-label" for="reviewfile">Photo observation JSON</label
+        ><input id="reviewfile" type="file" accept=".json,application/json" />
+        <p id="reviewstatus" class="review-status" role="status">
+          Raw export: all unique image messages; not verified visit counts.
+        </p>
+        <button id="clearreview" type="button" class="textbutton">Clear photo review</button>
+      </details>
+      <details class="settings-panel">
+        <summary>Employee details <span class="hint">Optional</span></summary>
+        <p class="help">
+          Saved details apply only to a matching sender phone. Unknown numbers stay blank.
+        </p>
+        <label class="file-label" for="profile">Group</label
+        ><select id="profile"></select>
+        <div class="fields">
+          <label>Formatted name<input id="formatted" autocomplete="off" /></label
+          ><label>Display name<input id="display" autocomplete="off" /></label
+          ><label>Phone number<input id="phone" type="tel" autocomplete="off" /></label
+          ><label>Country<input id="country" autocomplete="off" /></label>
+        </div>
+        <button id="saveprofile" type="button" class="secondary">Save details</button>
+      </details>
+      <details class="about-panel">
+        <summary>About your exports</summary>
+        <label class="help"><input id="rawarchive" type="checkbox"> Raw archive (unverified images; not visit counts)</label>
+        <p class="help">
+          Messages stay on your device. Exports include exact message IDs; image messages are not
+          automatically identified as visit photos. Older history may be incomplete; those filenames
+          include INCOMPLETE.
+        </p>
+      </details>
+      <div class="download-panel">
+        <button id="export" class="primary" type="button">Download Excel</button>
+        <div id="job" class="job" aria-live="polite"></div>
+        <div class="download-footer">
+          <span>One workbook per group</span
+          ><button id="stop" class="textbutton" type="button">Stop pending groups</button>
+        </div>
+      </div>
+    </main>
+    <script src="review.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
