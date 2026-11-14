@@ -34,3 +34,11 @@ dist-ssr
 *.sw?
 
 .vercel
+
+.fix-loop/
+
+# Local verification outputs and CLI cache
+artifacts/
+supabase/.temp/
+tmp-*.js
+verify-report-fix.ipynb

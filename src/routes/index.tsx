@@ -1,3 +1,4 @@
+import { WorkspaceShell, ReportingDashboard, AuthStory } from "@/components/workspace-design";
 import { UploadCard, EmptyHint, FilePill } from "@/components/report-upload-card";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -146,18 +147,10 @@ interface PerformanceTeamReport {
 
 const APP_NAME = "Reporting Management";
 
-const DASHBOARD_LINES = [
-  "Work smarter with clean reports and reliable matching.",
-  "Keep every report organized, accurate, and ready to share.",
-  "Choose a workflow and let the software handle the details.",
-  "Daily and monthly reports, prepared with confidence.",
-  "Your reporting workspace is ready.",
-];
-
-const DEFAULT_THEME_COLOR = "#0b6f6a";
+const DEFAULT_THEME_COLOR = "#087f8c";
 
 const THEME_COLORS = [
-  "#0b6f6a",
+  "#087f8c",
   "#0f766e",
   "#2563eb",
   "#7c3aed",
@@ -193,7 +186,6 @@ function HomePage() {
   const [activeDeviceCount, setActiveDeviceCount] = useState<number | null>(null);
   const [activeDevices, setActiveDevices] = useState<ActiveDeviceSession[]>([]);
   const [activeModule, setActiveModule] = useState<ActiveModule>(null);
-  const [dashboardLine, setDashboardLine] = useState(DASHBOARD_LINES[0]);
   const [themeColor, setThemeColor] = useState(DEFAULT_THEME_COLOR);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("light");
   const [excelFile, setExcelFile] = useState<File | null>(null);
@@ -209,6 +201,7 @@ function HomePage() {
   const [previewSaving, setPreviewSaving] = useState(false);
   const [historyItems, setHistoryItems] = useState<ReportHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyPreview, setHistoryPreview] = useState<SheetPreview | null>(null);
   const [historyPreviewLoading, setHistoryPreviewLoading] = useState(false);
   const [callLogFiles, setCallLogFiles] = useState<File[]>([]);
@@ -263,21 +256,14 @@ function HomePage() {
   const customReportPreviewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const key = "dashboard-line-index";
-    const current = Number(window.localStorage.getItem(key) ?? "-1");
-    const next = (Number.isFinite(current) ? current + 1 : 0) % DASHBOARD_LINES.length;
-    window.localStorage.setItem(key, String(next));
-    setDashboardLine(DASHBOARD_LINES[next]);
-  }, []);
-
-  useEffect(() => {
     const saved = window.localStorage.getItem("site-theme-color") || DEFAULT_THEME_COLOR;
     setThemeColor(saved);
     applyThemeColor(saved);
   }, []);
 
   useEffect(() => {
-    const savedMode = window.localStorage.getItem("site-theme-mode") === "dark" ? "dark" : "light";
+    const saved = window.localStorage.getItem("site-theme-mode");
+    const savedMode = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
     setThemeMode(savedMode);
     applyThemeMode(savedMode);
   }, []);
@@ -547,12 +533,14 @@ function HomePage() {
       }
 
       setHistoryLoading(true);
+      setHistoryError(null);
       try {
         const nextItems = await listReportHistory(authUser.id);
         setHistoryItems(nextItems);
         writeReportHistoryCache(authUser.id, nextItems);
       } catch (error) {
         console.error("History load failed", error);
+        setHistoryError("Report history could not be loaded. Check your connection and try again.");
         toast.error("Unable to load report history.");
       } finally {
         setHistoryLoading(false);
@@ -1285,7 +1273,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -1294,6 +1281,8 @@ function HomePage() {
         <DashboardHome
           historyItems={historyItems}
           historyLoading={historyLoading}
+          historyError={historyError}
+          onRetry={() => { void refreshHistory(true); }}
           onNavigate={setActiveModule}
           onOpenHistory={openHistory}
         />
@@ -1305,7 +1294,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -1333,7 +1321,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -1348,9 +1335,9 @@ function HomePage() {
         />
         {performanceDialog}
 
-        <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px] 2xl:grid-cols-[minmax(0,1fr)_280px]">
+        <main className="report-workbench">
           <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="report-input-grid">
               <UploadCard
                 step={1}
                 title="Daily Report Sample"
@@ -1448,7 +1435,7 @@ function HomePage() {
 
               <UploadCard
                 step={3}
-                title="Selfies Excel"
+                title="Selfies Excel (optional)"
                 subtitle={
                   dailySelfiesAttached
                     ? `${dailySelfieFiles.length} selfies file(s) selected`
@@ -1506,7 +1493,7 @@ function HomePage() {
             <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Step 4</div>
+                  <div className="text-xs font-semibold text-primary">Step 4</div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">
                     Generate daily report
                   </h2>
@@ -1724,7 +1711,7 @@ function HomePage() {
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Run status</div>
+                  <div className="text-xs font-semibold text-primary">Run status</div>
                   <h2 className="mt-1 text-base font-semibold text-foreground">Daily workspace</h2>
                 </div>
                 <ShieldCheck className="h-5 w-5 text-primary" />
@@ -1733,7 +1720,7 @@ function HomePage() {
                 <ChecklistItem done={callLogFiles.length > 0} label="Call log attached" />
                 <ChecklistItem
                   done={dailySelfiesAttached}
-                  label="Selfies Excel attached"
+                  label="Selfies Excel attached (optional)"
                 />
                 <ChecklistItem done={Boolean(dailyTemplateFile)} label="Sample file attached" />
                 <ChecklistItem
@@ -1744,7 +1731,7 @@ function HomePage() {
               </div>
             </Card>
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
-              <div className="text-xs font-bold uppercase text-primary">Match rule</div>
+              <div className="text-xs font-semibold text-primary">Match rule</div>
               <p className="mt-2 text-sm text-muted-foreground">
                 The sample file must include: Employee Code, Name, Planned, Unplanned, Mor, Eve,
                 Total, and Cp. Selfies Excel can be skipped; add WhatsApp export workbooks only when
@@ -1761,7 +1748,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -1776,9 +1762,9 @@ function HomePage() {
         />
         {performanceDialog}
 
-        <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px] 2xl:grid-cols-[minmax(0,1fr)_280px]">
+        <main className="report-workbench">
           <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="report-input-grid">
               <UploadCard
                 step={1}
                 title="Sample Employee Excel"
@@ -1876,7 +1862,7 @@ function HomePage() {
             <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Step 3</div>
+                  <div className="text-xs font-semibold text-primary">Step 3</div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">
                     Generate doctor coverage report
                   </h2>
@@ -1996,7 +1982,7 @@ function HomePage() {
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Run status</div>
+                  <div className="text-xs font-semibold text-primary">Run status</div>
                   <h2 className="mt-1 text-base font-semibold text-foreground">
                     Coverage workspace
                   </h2>
@@ -2014,7 +2000,7 @@ function HomePage() {
               </div>
             </Card>
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
-              <div className="text-xs font-bold uppercase text-primary">Columns added</div>
+              <div className="text-xs font-semibold text-primary">Columns added</div>
               <p className="mt-2 text-sm text-muted-foreground">
                 Target Doctors, Covered Doctors, and Coverage % are added to the sample file without
                 changing existing employee rows.
@@ -2030,7 +2016,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -2045,9 +2030,9 @@ function HomePage() {
         />
         {performanceDialog}
 
-        <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px] 2xl:grid-cols-[minmax(0,1fr)_280px]">
+        <main className="report-workbench">
           <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="report-input-grid">
               <UploadCard
                 step={1}
                 title="Sample Employee Excel"
@@ -2150,7 +2135,7 @@ function HomePage() {
             <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Step 3</div>
+                  <div className="text-xs font-semibold text-primary">Step 3</div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">
                     Generate monthly planned/unplanned report
                   </h2>
@@ -2271,7 +2256,7 @@ function HomePage() {
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Run status</div>
+                  <div className="text-xs font-semibold text-primary">Run status</div>
                   <h2 className="mt-1 text-base font-semibold text-foreground">
                     Monthly summary workspace
                   </h2>
@@ -2292,7 +2277,7 @@ function HomePage() {
               </div>
             </Card>
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
-              <div className="text-xs font-bold uppercase text-primary">Columns added</div>
+              <div className="text-xs font-semibold text-primary">Columns added</div>
               <p className="mt-2 text-sm text-muted-foreground">
                 Total Planned, Planned Avg, Total Unplanned, Unplanned Avg, Total Calls, Total Calls
                 Avg, and CP Avg Time.
@@ -2306,7 +2291,7 @@ function HomePage() {
 
   if (activeModule === "help-support") {
     return (
-      <AppShell activeModule={activeModule} dashboardLine={dashboardLine} user={authUser}
+      <AppShell activeModule={activeModule} user={authUser}
         profilePhoto={profilePhoto} onNavigate={setActiveModule} onOpenHistory={openHistory}>
         <HelpSupport />
       </AppShell>
@@ -2315,7 +2300,7 @@ function HomePage() {
 
   if (activeModule === "avg-per-day") {
     return (
-      <AppShell activeModule={activeModule} dashboardLine={dashboardLine} user={authUser}
+      <AppShell activeModule={activeModule} user={authUser}
         profilePhoto={profilePhoto} onNavigate={setActiveModule} onOpenHistory={openHistory}>
         <ModulePageHeader icon={<BarChart3 className="h-5 w-5" />} label="Report tool"
           title="Avg. Per Day" description="Match employee IDs from your sample with the Avg Report Excel." />
@@ -2362,7 +2347,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -2375,9 +2359,9 @@ function HomePage() {
           description="Match each employee from the sample file to the employee-wise report and WhatsApp selfie exports, then generate the KPI Excel output."
         />
 
-        <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px]">
+        <main className="report-workbench">
           <div className="space-y-6">
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="report-input-grid">
               <UploadCard
                 step={1}
                 title="Sample Employee File"
@@ -2505,7 +2489,7 @@ function HomePage() {
             <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                 <div className="min-w-0">
-                  <div className="text-xs font-bold uppercase text-primary">Step 4</div>
+                  <div className="text-xs font-semibold text-primary">Step 4</div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">
                     Generate MREP Monthly KPI report
                   </h2>
@@ -2626,7 +2610,7 @@ function HomePage() {
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Run status</div>
+                  <div className="text-xs font-semibold text-primary">Run status</div>
                   <h2 className="mt-1 text-base font-semibold text-foreground">MREP workflow</h2>
                 </div>
                 <ShieldCheck className="h-5 w-5 text-primary" />
@@ -2648,7 +2632,6 @@ function HomePage() {
     return (
       <AppShell
         activeModule={activeModule}
-        dashboardLine={dashboardLine}
         user={authUser}
         profilePhoto={profilePhoto}
         onNavigate={setActiveModule}
@@ -2665,7 +2648,7 @@ function HomePage() {
           <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
             <div className="mb-4 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
               <div>
-                <div className="text-xs font-bold uppercase text-primary">Saved reports</div>
+                <div className="text-xs font-semibold text-primary">Saved reports</div>
                 <h2 className="mt-1 text-lg font-semibold text-foreground">
                   {historyItems.length} file(s)
                 </h2>
@@ -2753,7 +2736,7 @@ function HomePage() {
             <Card ref={historyPreviewRef} className="mt-6 border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-bold uppercase text-primary">Preview</div>
+                  <div className="text-xs font-semibold text-primary">Preview</div>
                   <h2 className="mt-1 text-base font-semibold text-foreground">
                     {historyPreview?.name ?? "Opening saved file"}
                   </h2>
@@ -2779,7 +2762,6 @@ function HomePage() {
   return (
     <AppShell
       activeModule="monthly-report"
-      dashboardLine={dashboardLine}
       user={authUser}
       profilePhoto={profilePhoto}
       onNavigate={setActiveModule}
@@ -2794,9 +2776,9 @@ function HomePage() {
       />
       {performanceDialog}
 
-      <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px] 2xl:grid-cols-[minmax(0,1fr)_280px]">
+      <main className="report-workbench">
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="report-input-grid">
             <UploadCard
               step={1}
               title="Monthly Report Sample"
@@ -2893,7 +2875,7 @@ function HomePage() {
           <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
             <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
               <div>
-                <div className="text-xs font-bold uppercase text-primary">Step 3</div>
+                <div className="text-xs font-semibold text-primary">Step 3</div>
                 <h2 className="mt-1 text-lg font-semibold text-foreground">
                   Generate monthly report
                 </h2>
@@ -2934,7 +2916,7 @@ function HomePage() {
           <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <div className="text-xs font-bold uppercase text-primary">Run status</div>
+                <div className="text-xs font-semibold text-primary">Run status</div>
                 <h2 className="mt-1 text-base font-semibold text-foreground">Workspace</h2>
               </div>
               <ShieldCheck className="h-5 w-5 text-primary" />
@@ -3170,7 +3152,6 @@ function HomePage() {
 
 function AppShell({
   activeModule,
-  dashboardLine,
   user,
   profilePhoto,
   onNavigate,
@@ -3178,196 +3159,26 @@ function AppShell({
   children,
 }: {
   activeModule: ActiveModule;
-  dashboardLine: string;
   user: User;
   profilePhoto: string | null;
   onNavigate: (module: ActiveModule) => void;
   onOpenHistory: () => void;
   children: React.ReactNode;
 }) {
-  const displayName = getUserDisplayName(user);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const sidebarNavRef = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    const sidebar = sidebarRef.current;
-    const nav = sidebarNavRef.current;
-    if (!sidebar || !nav) return;
-
-    const scrollSidebar = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const vertical = getComputedStyle(nav).flexDirection === "column";
-      const pageSize = vertical ? nav.clientHeight : nav.clientWidth;
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageSize : 1;
-      if (vertical) nav.scrollTop += event.deltaY * unit;
-      else nav.scrollLeft += (event.deltaX || event.deltaY) * unit;
-    };
-
-    sidebar.addEventListener("wheel", scrollSidebar, { passive: false });
-    return () => sidebar.removeEventListener("wheel", scrollSidebar);
-  }, []);
-
-  const tools = [
-    {
-      id: "daily-report" as const,
-      label: "Daily Report",
-      icon: <TableProperties className="h-4 w-4" />,
-      description: "Call log",
-    },
-    {
-      id: "monthly-report" as const,
-      label: "Monthly Report",
-      icon: <FileSpreadsheet className="h-4 w-4" />,
-      description: "PDF sync",
-    },
-    {
-      id: "doctor-coverage" as const,
-      label: "Doctor Coverage",
-      icon: <BarChart3 className="h-4 w-4" />,
-      description: "Coverage %",
-    },
-    {
-      id: "monthly-planned" as const,
-      label: "Planned Summary",
-      icon: <CalendarDays className="h-4 w-4" />,
-      description: "Averages",
-    },
-    {
-      id: "custom-report" as const,
-      label: "MREP Monthly Report",
-      icon: <PieChart className="h-4 w-4" />,
-      description: "Workbook stats",
-    },
-    {
-      id: "avg-per-day" as const,
-      label: "Avg. Per Day",
-      icon: <BarChart3 className="h-4 w-4" />,
-      description: "Employee ID matching",
-    },
-
-  ];
-
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <>
       <Toaster richColors position="top-center" />
-      <aside ref={sidebarRef} className="neuro-sidebar app-sidebar fixed z-40 flex h-auto min-h-0 flex-col overflow-hidden rounded-2xl p-2 sm:p-3 lg:inset-y-4 lg:left-4 lg:right-auto lg:w-72">
-        <button
-          type="button"
-          onClick={() => onNavigate(null)}
-          className="neuro-brand flex w-full shrink-0 items-center gap-3 rounded-xl p-2.5 text-left transition sm:p-3"
-        >
-          <BrandMark icon={<Activity className="h-5 w-5" />} />
-          <div className="min-w-0">
-            <div className="truncate text-base font-bold text-foreground">{APP_NAME}</div>
-            <div className="truncate text-xs text-muted-foreground">{dashboardLine}</div>
-          </div>
-        </button>
-
-        <nav ref={sidebarNavRef} className="app-sidebar-nav mt-2 flex min-h-0 gap-2 overflow-x-auto pb-1 lg:mt-3 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0">
-          <SidebarButton
-            active={!activeModule}
-            icon={<Home className="h-4 w-4" />}
-            label="Dashboard"
-            description="Overview"
-            onClick={() => onNavigate(null)}
-          />
-          {tools.map((tool) => (
-            <SidebarButton
-              key={tool.id}
-              active={activeModule === tool.id}
-              icon={tool.icon}
-              label={tool.label}
-              description={tool.description}
-              onClick={() => onNavigate(tool.id)}
-            />
-          ))}
-          <SidebarButton
-            active={activeModule === "history"}
-            icon={<HistoryIcon className="h-4 w-4" />}
-            label="History"
-            description="Files"
-            onClick={onOpenHistory}
-          />
-          <SidebarButton
-            active={activeModule === "help-support"}
-            icon={<LifeBuoy className="h-4 w-4" />}
-            label="Help & Support"
-            description="Report guides"
-            onClick={() => onNavigate("help-support")}
-          />
-          <SidebarButton
-            active={activeModule === "profile"}
-            icon={<UserCircle className="h-4 w-4" />}
-            label="Profile"
-            description="Theme"
-            onClick={() => onNavigate("profile")}
-            className="lg:hidden"
-          />
-        </nav>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("profile")}
-          className={`neuro-user mt-3 hidden shrink-0 items-center gap-3 rounded-xl p-3 text-left transition lg:flex ${
-            activeModule === "profile" ? "is-active" : ""
-          }`}
-        >
-          <UserAvatar user={user} photo={profilePhoto} className="h-10 w-10 rounded-xl" />
-          <span className="hidden min-w-0 lg:block">
-            <span className="block truncate text-sm font-semibold text-foreground">
-              {displayName}
-            </span>
-            <span className="block text-xs text-muted-foreground">Profile & theme</span>
-          </span>
-        </button>
-      </aside>
-
-      <div className="px-3 pb-8 pt-40 sm:px-5 md:pt-36 lg:ml-80 lg:px-8 lg:pt-8">
-        <div className="mx-auto max-w-[1540px] animate-in fade-in slide-in-from-bottom-2 duration-500">
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SidebarButton({
-  active,
-  icon,
-  label,
-  description,
-  onClick,
-  className = "",
-}: {
-  active: boolean;
-  icon: React.ReactNode;
-  label: string;
-  description: string;
-  onClick: () => void;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`neuro-nav-item group flex min-w-[4.9rem] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-center transition sm:min-w-[5.6rem] lg:min-h-14 lg:w-full lg:min-w-0 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-left ${
-        active ? "is-active" : ""
-      } ${className}`}
-    >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-primary transition group-hover:scale-105 lg:h-9 lg:w-9">
-        {icon}
-      </span>
-      <span className="block min-w-0">
-        <span className="block max-w-[4.6rem] truncate text-[0.7rem] font-semibold leading-tight sm:max-w-[5.1rem] lg:max-w-none lg:text-sm">
-          {label}
-        </span>
-        <span className="hidden truncate text-xs text-muted-foreground lg:block">
-          {description}
-        </span>
-      </span>
-    </button>
+      <WorkspaceShell
+        activeModule={activeModule}
+        user={user}
+        displayName={getUserDisplayName(user)}
+        profilePhoto={profilePhoto}
+        onNavigate={onNavigate}
+        onOpenHistory={onOpenHistory}
+      >
+        {children}
+      </WorkspaceShell>
+    </>
   );
 }
 
@@ -3385,20 +3196,19 @@ function ModulePageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <section className="neuro-panel mb-5 p-4 sm:mb-6 sm:p-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-          <BrandMark icon={icon} />
-          <div className="min-w-0">
-            <div className="text-xs font-bold uppercase tracking-wide text-primary">{label}</div>
-            <h1 className="mt-1 break-words text-xl font-bold text-foreground sm:text-2xl">
-              {title}
-            </h1>
-            <p className="text-sm text-muted-foreground">{description}</p>
-          </div>
+    <section
+      className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+      aria-label={label}
+    >
+      <div className="min-w-0">
+        <div className="mb-2 flex items-center gap-2 text-sm font-medium text-primary">
+          {icon}
+          <span>{label}</span>
         </div>
-        {actions && <div className="flex shrink-0 justify-end sm:min-w-48">{actions}</div>}
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{description}</p>
       </div>
+      {actions && <div className="shrink-0">{actions}</div>}
     </section>
   );
 }
@@ -3485,199 +3295,27 @@ function PerformanceActionsDialog({
 function DashboardHome({
   historyItems,
   historyLoading,
+  historyError,
+  onRetry,
   onNavigate,
   onOpenHistory,
 }: {
   historyItems: ReportHistoryItem[];
   historyLoading: boolean;
+  historyError: string | null;
+  onRetry: () => void;
   onNavigate: (module: ActiveModule) => void;
   onOpenHistory: () => void;
 }) {
-  const latestItems = historyItems.slice(0, 5);
-  const totalReports = historyItems.length;
-  const totalFiles = historyItems.reduce((sum, item) => sum + Math.max(item.pdfCount, 1), 0);
-  const totalEmployees = historyItems.reduce((sum, item) => sum + item.totalEmployees, 0);
-  const totalMatched = historyItems.reduce((sum, item) => sum + item.matchedEmployees, 0);
-  const hasMatchData = totalEmployees > 0;
-  const matchRate = hasMatchData ? Math.round((totalMatched / totalEmployees) * 100) : 0;
-  const reviewQueue = historyItems.reduce(
-    (sum, item) => sum + Math.max(item.totalEmployees - item.matchedEmployees, 0),
-    0,
-  );
-  const totalSize = historyItems.reduce((sum, item) => sum + item.size, 0);
-  const reportMix = buildReportMix(historyItems);
-  const reportFlow = buildReportFlow(historyItems);
-
   return (
-    <main className="space-y-6">
-      <section className="neuro-hero p-4 sm:p-6">
-        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]">
-          <div>
-            <div className="text-xs font-bold uppercase tracking-wide text-primary">
-              Admin dashboard
-            </div>
-            <h1 className="mt-2 text-2xl font-bold text-foreground sm:text-4xl">{APP_NAME}</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
-              Monitor report activity, open tools from the sidebar, and keep generated files moving
-              through a cleaner reporting workflow.
-            </p>
-            <div className="mt-5 grid gap-3 sm:flex sm:flex-wrap">
-              <Button variant="outline" onClick={() => onNavigate("daily-report")} className="neuro-button-muted hover:border-primary hover:bg-primary hover:text-primary-foreground">
-                <Zap className="mr-2 h-4 w-4" />
-                Start daily report
-              </Button>
-              <Button variant="outline" onClick={onOpenHistory} className="neuro-button-muted hover:border-primary hover:bg-primary hover:text-primary-foreground">
-                <HistoryIcon className="mr-2 h-4 w-4" />
-                View history
-              </Button>
-              <Button variant="outline" onClick={() => onNavigate("help-support")} className="neuro-button-muted hover:border-primary hover:bg-primary hover:text-primary-foreground">
-                <LifeBuoy className="mr-2 h-4 w-4" />
-                Help &amp; Support
-              </Button>
-            </div>
-          </div>
-          <div className="neuro-inset flex min-h-44 items-center justify-center p-4 sm:min-h-48 sm:p-5">
-            <CircularProgress
-              value={matchRate}
-              label={hasMatchData ? "Match rate" : "No data"}
-              displayValue={hasMatchData ? `${matchRate}%` : "-"}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <DashboardMetric
-          icon={<FileText className="h-5 w-5" />}
-          label="Saved reports"
-          value={totalReports}
-          hint={historyLoading ? "Refreshing..." : "History entries"}
-        />
-        <DashboardMetric
-          icon={<Users className="h-5 w-5" />}
-          label="Matched employees"
-          value={totalMatched}
-          hint={`${totalEmployees || 0} total rows`}
-        />
-        <DashboardMetric
-          icon={<Database className="h-5 w-5" />}
-          label="Files handled"
-          value={totalFiles}
-          hint={formatBytes(totalSize)}
-        />
-        <DashboardMetric
-          icon={<AlertTriangle className="h-5 w-5" />}
-          label="Needs review"
-          value={hasMatchData ? reviewQueue : "-"}
-          hint={
-            hasMatchData
-              ? reviewQueue
-                ? "Unmatched employees"
-                : "All matched cleanly"
-              : "No saved report rows yet"
-          }
-        />
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
-        <div className="neuro-panel p-5">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Activity</div>
-              <h2 className="text-lg font-semibold text-foreground">Recent report flow</h2>
-            </div>
-            <LineChart className="h-5 w-5 text-primary" />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {reportFlow.map((item) => (
-              <div key={item.label} className="neuro-inset p-4">
-                <div className="mb-3 flex items-center justify-between text-sm">
-                  <span className="font-semibold text-foreground">{item.label}</span>
-                  <span className="text-muted-foreground">
-                    {item.hasRows ? `${item.value}%` : "-"}
-                  </span>
-                </div>
-                <div className="h-3 overflow-hidden rounded-full bg-background shadow-[var(--shadow-inset-sm)]">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all duration-700"
-                    style={{ width: `${item.value}%` }}
-                  />
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <span>{item.reportCount ? `${item.reportCount} saved` : "No reports"}</span>
-                  <span>{item.reviewRows ? `${item.reviewRows} review` : "Clean"}</span>
-                </div>
-                <div className="mt-1 truncate text-xs text-muted-foreground">
-                  {item.latestAt
-                    ? `Latest ${formatHistoryDate(item.latestAt)}`
-                    : "Waiting for data"}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="neuro-panel p-5">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Mix</div>
-              <h2 className="text-lg font-semibold text-foreground">Report categories</h2>
-            </div>
-            <PieChart className="h-5 w-5 text-primary" />
-          </div>
-          <div className="space-y-3">
-            {reportMix.map((item) => (
-              <div key={item.label} className="flex items-center gap-3">
-                <span className="h-3 w-3 rounded-full" style={{ backgroundColor: item.color }} />
-                <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-                  {item.label}
-                </span>
-                <span className="text-sm text-muted-foreground">{item.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="neuro-panel p-5">
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs font-bold uppercase tracking-wide text-primary">Logs</div>
-            <h2 className="text-lg font-semibold text-foreground">Latest saved reports</h2>
-          </div>
-          <Clock3 className="h-5 w-5 text-primary" />
-        </div>
-        {latestItems.length ? (
-          <div className="dashboard-logs-scroll grid max-h-[19rem] gap-3 overflow-y-auto pr-1">
-            {latestItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={onOpenHistory}
-                className="neuro-list-row grid gap-2 rounded-xl p-4 text-left transition md:grid-cols-[minmax(0,1fr)_140px_120px] md:gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-foreground">
-                    {item.fileName}
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {formatHistoryDate(item.createdAt)}
-                  </div>
-                </div>
-                <div className="text-sm text-muted-foreground">{item.reportType ?? "Report"}</div>
-                <div className="text-sm font-semibold text-primary">
-                  {item.matchedEmployees}/{item.totalEmployees}
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="neuro-inset p-5 text-sm text-muted-foreground">
-            No generated reports yet. Start with Monthly Report or Daily Report from the sidebar.
-          </div>
-        )}
-      </section>
-    </main>
+    <ReportingDashboard
+      historyItems={historyItems}
+      historyLoading={historyLoading}
+      historyError={historyError}
+      onRetry={onRetry}
+      onNavigate={onNavigate}
+      onOpenHistory={onOpenHistory}
+    />
   );
 }
 
@@ -4006,7 +3644,7 @@ function ProfilePage({
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <UserAvatar user={user} photo={profilePhoto} className="h-14 w-14 rounded-2xl" />
             <div className="min-w-0">
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Profile</div>
+              <div className="text-xs font-semibold text-primary">Profile</div>
               <h1 className="mt-1 truncate text-xl font-bold text-foreground sm:text-2xl">
                 {displayName}
               </h1>
@@ -4016,19 +3654,19 @@ function ProfilePage({
 
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
             <div className="neuro-inset p-4">
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Name</div>
+              <div className="text-xs font-semibold text-primary">Name</div>
               <div className="mt-2 truncate text-sm font-semibold text-foreground">
                 {displayName}
               </div>
             </div>
             <div className="neuro-inset p-4">
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Theme</div>
+              <div className="text-xs font-semibold text-primary">Theme</div>
               <div className="mt-2 text-sm font-semibold text-foreground">
                 {mode === "dark" ? "Dark mode" : "Light mode"}
               </div>
             </div>
             <div className="neuro-inset p-4">
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">Devices</div>
+              <div className="text-xs font-semibold text-primary">Devices</div>
               <div className="mt-2 text-sm font-semibold text-foreground">
                 {activeDeviceCount === null
                   ? "Not available"
@@ -4041,7 +3679,7 @@ function ProfilePage({
         <section className="neuro-panel p-5 sm:p-6">
           <div className="mb-5 flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">
+              <div className="text-xs font-semibold text-primary">
                 Interface
               </div>
               <h2 className="text-lg font-semibold text-foreground">Theme controls</h2>
@@ -4076,7 +3714,7 @@ function ProfilePage({
                   <button
                     key={item}
                     type="button"
-                    className={`h-10 rounded-xl transition hover:scale-105 ${
+                    className={`h-11 rounded-lg transition ${
                       color.toLowerCase() === item.toLowerCase() ? "ring-2 ring-primary" : ""
                     }`}
                     style={{ backgroundColor: item }}
@@ -4099,7 +3737,7 @@ function ProfilePage({
         <section className="neuro-panel p-5 sm:p-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold uppercase tracking-wide text-primary">About</div>
+              <div className="text-xs font-semibold text-primary">About</div>
               <h2 className="text-lg font-semibold text-foreground">Account information</h2>
             </div>
             <Info className="h-5 w-5 text-primary" />
@@ -4118,7 +3756,7 @@ function ProfilePage({
           {showAbout && (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <div className="neuro-inset p-4">
-                <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-primary">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-primary">
                   <Mail className="h-4 w-4" />
                   Email
                 </div>
@@ -4127,7 +3765,7 @@ function ProfilePage({
                 </div>
               </div>
               <div className="neuro-inset p-4">
-                <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-primary">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-primary">
                   <MonitorSmartphone className="h-4 w-4" />
                   Active devices
                 </div>
@@ -4138,7 +3776,7 @@ function ProfilePage({
                 </div>
               </div>
               <div className="neuro-inset p-4 sm:col-span-2">
-                <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-primary">
+                <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-primary">
                   <MonitorSmartphone className="h-4 w-4" />
                   Device activity
                 </div>
@@ -4374,63 +4012,6 @@ function ProfilePage({
   );
 }
 
-function DashboardMetric({
-  icon,
-  label,
-  value,
-  hint,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: number | string;
-  hint: string;
-}) {
-  return (
-    <div className="neuro-panel p-4 transition hover:-translate-y-0.5 sm:p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-soft)]">
-          {icon}
-        </span>
-        <Activity className="h-4 w-4 text-primary/70" />
-      </div>
-      <div className="text-2xl font-bold text-foreground">{value}</div>
-      <div className="mt-1 text-sm font-semibold text-foreground">{label}</div>
-      <div className="mt-1 text-xs text-muted-foreground">{hint}</div>
-    </div>
-  );
-}
-
-function CircularProgress({
-  value,
-  label,
-  displayValue,
-}: {
-  value: number;
-  label: string;
-  displayValue?: string;
-}) {
-  const clamped = Math.max(0, Math.min(100, value));
-  return (
-    <div className="relative flex h-36 w-36 items-center justify-center rounded-full shadow-[var(--shadow-elegant)] sm:h-40 sm:w-40">
-      <div
-        className="absolute inset-0 rounded-full"
-        style={{
-          background: `conic-gradient(var(--primary) ${clamped}%, color-mix(in srgb, var(--muted) 75%, transparent) 0)`,
-        }}
-      />
-      <div className="absolute inset-4 rounded-full bg-card shadow-[var(--shadow-inset)]" />
-      <div className="relative text-center">
-        <div className="text-2xl font-bold text-foreground sm:text-3xl">
-          {displayValue ?? `${clamped}%`}
-        </div>
-        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {label}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function buildPerformanceReport({
   activeModule,
   report,
@@ -4640,10 +4221,10 @@ function buildBulkDailyPerformanceReport(report: BulkDailyReportResult): Perform
       topRows: teamRows
         .filter((row) => row.topQualified)
         .sort((a, b) => Number(b.value) - Number(a.value)),
-      lowRows: teamRows
-        .filter((row) => row.lowQualified)
-        .sort(compareDailyLowRows)
-        .concat(teamFailedRows),
+      lowRows: [
+        ...teamRows.filter((row) => row.lowQualified).sort(compareDailyLowRows),
+        ...teamFailedRows,
+      ],
       summaryRows: teamSummary
         ? [
             {
@@ -4832,7 +4413,7 @@ function PerformanceReportView({ report }: { report: PerformanceReport }) {
   return (
     <section className="mt-6">
       <div className="mb-3">
-        <div className="text-xs font-bold uppercase tracking-wide text-primary">Performance</div>
+        <div className="text-xs font-semibold text-primary">Performance</div>
         <h3 className="text-lg font-semibold text-foreground">{report.title}</h3>
         <p className="text-sm text-muted-foreground">{report.description}</p>
       </div>
@@ -4898,90 +4479,6 @@ function PerformancePanel({
   );
 }
 
-function buildReportMix(items: ReportHistoryItem[]) {
-  const colors = ["#0b6f6a", "#2563eb", "#db2777", "#ca8a04"];
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const key = item.reportType ?? "Report";
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const entries = [...counts.entries()];
-  if (!entries.length) {
-    return [
-      { label: "Monthly Report", value: 0, color: colors[0] },
-      { label: "Daily Report", value: 0, color: colors[1] },
-      { label: "Doctor Coverage", value: 0, color: colors[2] },
-      { label: "Planned Summary", value: 0, color: colors[3] },
-    ];
-  }
-  return entries.map(([label, value], index) => ({
-    label,
-    value,
-    color: colors[index % colors.length],
-  }));
-}
-
-const REPORT_FLOW_GROUPS = [
-  {
-    label: "Daily Report",
-    aliases: ["daily report", "daily reports"],
-  },
-  {
-    label: "Monthly Report",
-    aliases: ["monthly report"],
-  },
-  {
-    label: "Doctor Coverage",
-    aliases: ["doctor coverage", "doctor coverage report"],
-  },
-  {
-    label: "Planned Summary",
-    aliases: ["monthly planned unplanned", "monthly planned", "planned summary"],
-  },
-];
-
-function buildReportFlow(items: ReportHistoryItem[]) {
-  return REPORT_FLOW_GROUPS.map((group) => {
-    const groupItems = items.filter((item) => reportTypeMatches(item.reportType, group.aliases));
-    const totalEmployees = groupItems.reduce((sum, item) => sum + item.totalEmployees, 0);
-    const matchedEmployees = groupItems.reduce((sum, item) => sum + item.matchedEmployees, 0);
-    const reviewRows = groupItems.reduce(
-      (sum, item) => sum + Math.max(item.totalEmployees - item.matchedEmployees, 0),
-      0,
-    );
-    const latestAt = groupItems.reduce<string | null>((latest, item) => {
-      if (!latest) return item.createdAt;
-      return new Date(item.createdAt).getTime() > new Date(latest).getTime()
-        ? item.createdAt
-        : latest;
-    }, null);
-    const hasRows = totalEmployees > 0;
-
-    return {
-      label: group.label,
-      value: hasRows ? Math.round((matchedEmployees / totalEmployees) * 100) : 0,
-      reportCount: groupItems.length,
-      totalEmployees,
-      matchedEmployees,
-      reviewRows,
-      latestAt,
-      hasRows,
-    };
-  });
-}
-
-function reportTypeMatches(reportType: string | undefined, aliases: string[]) {
-  const normalized = normalizeReportType(reportType);
-  return aliases.some((alias) => normalized === normalizeReportType(alias));
-}
-
-function normalizeReportType(value: string | undefined): string {
-  return String(value ?? "Report")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
 function AuthLoadingScreen({
   color: _color,
   mode: _mode,
@@ -4997,9 +4494,9 @@ function AuthLoadingScreen({
     <div className="min-h-screen bg-background">
       <Toaster richColors position="top-center" />
       <main className="flex min-h-screen items-center justify-center px-5">
-        <div className="neuro-panel flex items-center gap-3 px-5 py-4 text-sm font-medium text-foreground">
+        <div role="status" className="neuro-panel flex items-center gap-3 px-5 py-4 text-sm font-medium text-foreground">
           <Loader2 className="h-4 w-4 animate-spin text-primary" />
-          Checking login session...
+          Checking your session?
         </div>
       </main>
     </div>
@@ -5041,6 +4538,7 @@ function AuthScreen({
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const isSignup = authMode === "signup";
   const isForgot = authMode === "forgot";
@@ -5049,6 +4547,7 @@ function AuthScreen({
   const submitAuth = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitting(true);
+    setAuthError(null);
 
     try {
       const normalizedEmail = email.trim();
@@ -5115,7 +4614,9 @@ function AuthScreen({
       }
     } catch (error) {
       console.error("Authentication failed", error);
-      toast.error(error instanceof Error ? error.message : "Authentication failed.");
+      setAuthError(
+        error instanceof Error ? error.message : "Authentication failed. Please try again.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -5124,145 +4625,181 @@ function AuthScreen({
   return (
     <div className="min-h-screen bg-background">
       <Toaster richColors position="top-center" />
-      <main className="mx-auto flex min-h-screen max-w-[1720px] items-center justify-center px-3 py-8 sm:px-8 sm:py-14">
-        <Card className="neuro-panel w-full max-w-md border-border bg-card p-4 sm:p-6">
-          <div className="mb-6 flex items-center gap-3">
-            <BrandMark icon={<ShieldCheck className="h-5 w-5" />} />
-            <div>
-              <h1 className="text-lg font-bold text-foreground sm:text-xl">{APP_NAME}</h1>
-              <p className="text-sm text-muted-foreground">
+      <main className="auth-layout">
+        <AuthStory />
+        <div className="auth-form-wrap">
+          <div className="auth-form-card">
+            <div className="mb-8">
+              <span className="text-sm font-medium text-primary">Your reporting workspace</span>
+              <h1 className="mt-2 text-3xl font-semibold tracking-tight">
                 {isReset
-                  ? "Set a new password"
+                  ? "Choose a new password"
                   : isForgot
-                    ? "Recover your account"
-                    : "Sign in to continue"}
+                    ? "Reset your password"
+                    : isSignup
+                      ? "Create your account"
+                      : "Welcome back"}
+              </h1>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                {isReset
+                  ? "Use at least 6 characters to secure your account."
+                  : isForgot
+                    ? "Enter your email and we will send you a reset link."
+                    : isSignup
+                      ? "Set up your account to start preparing reports."
+                      : "Sign in to prepare reports and pick up where you left off."}
               </p>
             </div>
-          </div>
-
-          {!isReset && (
-            <div className="neuro-inset mb-5 grid grid-cols-2 p-1">
-              <button
-                type="button"
-                onClick={() => setAuthMode("login")}
-                className={`h-9 rounded-md text-sm font-semibold transition ${
-                  !isSignup && !isForgot
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground"
-                }`}
-              >
-                Login
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode("signup")}
-                className={`h-9 rounded-md text-sm font-semibold transition ${
-                  isSignup ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
-                }`}
-              >
-                Create
-              </button>
-            </div>
-          )}
-
-          <form className="space-y-4" onSubmit={submitAuth}>
-            {!isReset && (
-              <label className="block text-sm font-medium text-foreground">
-                Email
-                <span className="neuro-inset mt-1 flex items-center gap-2 px-3 py-2">
-                  <Mail className="h-4 w-4 shrink-0 text-primary" />
-                  <input
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    type="email"
-                    autoComplete="email"
-                    className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                    placeholder="you@example.com"
-                    required
-                  />
-                </span>
-              </label>
-            )}
-
-            {!isForgot && (
-              <label className="block text-sm font-medium text-foreground">
-                {isReset ? "New password" : "Password"}
-                <span className="neuro-inset mt-1 flex items-center gap-2 px-3 py-2">
-                  <Lock className="h-4 w-4 shrink-0 text-primary" />
-                  <input
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    type="password"
-                    autoComplete={isSignup || isReset ? "new-password" : "current-password"}
-                    minLength={6}
-                    className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                    placeholder="At least 6 characters"
-                    required
-                  />
-                </span>
-              </label>
-            )}
-
-            {isReset && (
-              <label className="block text-sm font-medium text-foreground">
-                Confirm password
-                <span className="neuro-inset mt-1 flex items-center gap-2 px-3 py-2">
-                  <Lock className="h-4 w-4 shrink-0 text-primary" />
-                  <input
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={6}
-                    className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                    placeholder="Repeat new password"
-                    required
-                  />
-                </span>
-              </label>
-            )}
-
-            <Button type="submit" className="neuro-button h-11 w-full" disabled={submitting}>
-              {submitting ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : isForgot ? (
-                <Mail className="mr-2 h-4 w-4" />
-              ) : isReset ? (
-                <Lock className="mr-2 h-4 w-4" />
-              ) : isSignup ? (
-                <UserPlus className="mr-2 h-4 w-4" />
-              ) : (
-                <ShieldCheck className="mr-2 h-4 w-4" />
-              )}
-              {isReset
-                ? "Update password"
-                : isForgot
-                  ? "Send reset email"
-                  : isSignup
-                    ? "Create account"
-                    : "Login"}
-            </Button>
 
             {!isReset && (
-              <div className="flex flex-col items-center gap-2 text-sm sm:flex-row sm:justify-between">
-                {!isSignup && (
-                  <button
-                    type="button"
-                    onClick={() => setAuthMode(isForgot ? "login" : "forgot")}
-                    className="font-semibold text-primary hover:underline"
-                  >
-                    {isForgot ? "Back to login" : "Forgot password?"}
-                  </button>
-                )}
-                {isForgot && (
-                  <span className="text-center text-xs text-muted-foreground sm:text-right">
-                    We will send a secure reset link to your email.
-                  </span>
-                )}
+              <div className="mb-6 grid grid-cols-2 rounded-lg bg-muted p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthMode("login");
+                  }}
+                  className={`min-h-11 rounded-md text-sm font-semibold transition ${
+                    !isSignup && !isForgot
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthMode("signup");
+                  }}
+                  className={`min-h-11 rounded-md text-sm font-semibold transition ${
+                    isSignup ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+                  }`}
+                >
+                  Create account
+                </button>
               </div>
             )}
-          </form>
-        </Card>
+
+            <form className="space-y-5" onSubmit={submitAuth}>
+              {authError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{authError}</span>
+                </div>
+              )}
+              {!isReset && (
+                <label className="block text-sm font-medium text-foreground">
+                  Email
+                  <span className="auth-field">
+                    <Mail className="h-4 w-4 shrink-0 text-primary" />
+                    <input
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      type="email"
+                      autoComplete="email"
+                      className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                      placeholder="you@example.com"
+                      required
+                    />
+                  </span>
+                </label>
+              )}
+
+              {!isForgot && (
+                <label className="block text-sm font-medium text-foreground">
+                  {isReset ? "New password" : "Password"}
+                  <span className="auth-field">
+                    <Lock className="h-4 w-4 shrink-0 text-primary" />
+                    <input
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      type="password"
+                      autoComplete={isSignup || isReset ? "new-password" : "current-password"}
+                      minLength={6}
+                      className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                      placeholder={
+                        isSignup || isReset ? "At least 6 characters" : "Enter your password"
+                      }
+                      required
+                    />
+                  </span>
+                </label>
+              )}
+
+              {isReset && (
+                <label className="block text-sm font-medium text-foreground">
+                  Confirm password
+                  <span className="auth-field">
+                    <Lock className="h-4 w-4 shrink-0 text-primary" />
+                    <input
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={6}
+                      className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                      placeholder="Repeat new password"
+                      required
+                    />
+                  </span>
+                </label>
+              )}
+
+              <Button
+                type="submit"
+                className="neuro-button h-11 w-full"
+                aria-busy={submitting}
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : isForgot ? (
+                  <Mail className="mr-2 h-4 w-4" />
+                ) : isReset ? (
+                  <Lock className="mr-2 h-4 w-4" />
+                ) : isSignup ? (
+                  <UserPlus className="mr-2 h-4 w-4" />
+                ) : (
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                )}
+                {isReset
+                  ? "Update password"
+                  : isForgot
+                    ? "Send reset email"
+                    : isSignup
+                      ? "Create account"
+                      : "Sign in"}
+              </Button>
+
+              {!isReset && (
+                <div className="flex flex-col items-center gap-2 text-sm sm:flex-row sm:justify-between">
+                  {!isSignup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError(null);
+                        setAuthMode(isForgot ? "login" : "forgot");
+                      }}
+                      className="min-h-11 font-semibold text-primary hover:underline"
+                    >
+                      {isForgot ? "Back to login" : "Forgot password?"}
+                    </button>
+                  )}
+                  {isForgot && (
+                    <span className="text-center text-xs text-muted-foreground sm:text-right">
+                      We will send a secure reset link to your email.
+                    </span>
+                  )}
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
       </main>
     </div>
   );
@@ -5303,11 +4840,11 @@ function AccountControls({
 function applyThemeColor(color: string) {
   const root = document.documentElement;
   const foreground = readableTextColor(color);
-  root.style.setProperty("--primary", color);
-  root.style.setProperty("--primary-foreground", foreground);
+  root.style.setProperty("--brand-color", color);
+  root.style.setProperty("--brand-foreground", foreground);
   root.style.setProperty("--primary-glow", `color-mix(in srgb, ${color} 65%, white)`);
-  root.style.setProperty("--accent", color);
-  root.style.setProperty("--accent-foreground", foreground);
+  root.style.setProperty("--accent", "color-mix(in srgb, " + color + " 10%, var(--card))");
+  root.style.setProperty("--accent-foreground", "var(--foreground)");
   root.style.setProperty("--header-surface", color);
   root.style.setProperty("--header-foreground", foreground);
   root.style.setProperty(
@@ -5315,15 +4852,6 @@ function applyThemeColor(color: string) {
     foreground === "#ffffff"
       ? `color-mix(in srgb, ${color} 18%, white)`
       : `color-mix(in srgb, ${color} 52%, black)`,
-  );
-  root.style.setProperty("--ring", color);
-  root.style.setProperty(
-    "--gradient-hero",
-    `linear-gradient(135deg, ${color}, color-mix(in srgb, ${color} 68%, white))`,
-  );
-  root.style.setProperty(
-    "--shadow-elegant",
-    `16px 16px 36px color-mix(in srgb, ${color} 24%, black 20%), -14px -14px 34px color-mix(in srgb, white 92%, ${color})`,
   );
 }
 
@@ -5334,8 +4862,12 @@ function applyThemeMode(mode: "light" | "dark") {
 function readableTextColor(hex: string): string {
   const rgb = hexToRgb(hex);
   if (!rgb) return "#ffffff";
-  const luminance = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
-  return luminance > 0.62 ? "#111827" : "#ffffff";
+  const linear = (value: number) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b);
+  return luminance > 0.179 ? "#111827" : "#ffffff";
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
@@ -5694,7 +5226,7 @@ async function buildPerformanceWorkbook(report: PerformanceReport): Promise<Blob
 }
 
 async function buildDailyPerformanceWorkbook(
-  ExcelJS: typeof import("exceljs").default,
+  ExcelJS: typeof import("exceljs"),
   report: PerformanceReport,
 ): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
@@ -5737,7 +5269,7 @@ async function buildDailyPerformanceWorkbook(
 }
 
 async function buildMonthlyPlannedPerformanceWorkbook(
-  ExcelJS: typeof import("exceljs").default,
+  ExcelJS: typeof import("exceljs"),
   report: PerformanceReport,
 ): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
@@ -6384,16 +5916,7 @@ function argbToCss(argb?: string): string | undefined {
 /* ---------- presentational ---------- */
 
 function BrandMark({ icon }: { icon: React.ReactNode }) {
-  return (
-    <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-      <span className="absolute left-0 top-1 h-7 w-7 rounded-full bg-primary/35" />
-      <span className="absolute right-0 top-1.5 h-7 w-7 rounded-full bg-primary/25" />
-      <span className="absolute bottom-0 left-2.5 h-7 w-7 rounded-full bg-primary/45" />
-      <span className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-soft)] ring-2 ring-white/70">
-        {icon}
-      </span>
-    </div>
-  );
+  return <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">{icon}</span>;
 }
 
 function ThemeCustomizer({
@@ -6452,7 +5975,7 @@ function ThemeCustomizer({
 
       {open && (
         <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-white/50 bg-card/98 p-3 shadow-[var(--shadow-elegant)] backdrop-blur">
-          <div className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+          <div className="mb-2 text-xs font-semibold text-muted-foreground">
             Theme Color
           </div>
           <div className="grid grid-cols-5 gap-2">
@@ -6596,7 +6119,7 @@ function PreviewTable({
 function ProfileDetail({ label, value }: { label: string; value?: string }) {
   return (
     <div className="rounded-md border border-border bg-background/60 p-3">
-      <div className="text-xs font-bold uppercase text-primary">{label}</div>
+      <div className="text-xs font-semibold text-primary">{label}</div>
       <div className="mt-1 whitespace-pre-wrap text-sm text-foreground">{value || "-"}</div>
     </div>
   );

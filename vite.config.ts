@@ -10,6 +10,7 @@ import { nitro } from "nitro/vite";
 const isVercelBuild = Boolean(process.env.VERCEL);
 
 export default defineConfig({
+  vite: { worker: { format: "es" } },
   cloudflare: isVercelBuild ? false : undefined,
   plugins: isVercelBuild ? [nitro()] : [],
 });

@@ -663,7 +663,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 
 function base64ToBlob(base64: string, type: string): Blob {
   const binary = atob(base64);
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
   const chunkSize = 0x8000;
   for (let index = 0; index < binary.length; index += chunkSize) {
     const chunk = binary.slice(index, index + chunkSize);

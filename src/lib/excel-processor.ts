@@ -556,7 +556,7 @@ function columnLetter(col: number): string {
 function writeDateTitleCell(row: ExcelJS.Row, col: number, date: string) {
   const cell = row.getCell(col);
   cell.value = dateLabel(date);
-  cell.numFmt = undefined;
+  delete cell.style.numFmt;
   cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
 }
 

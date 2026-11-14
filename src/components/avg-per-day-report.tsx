@@ -52,9 +52,9 @@ export function AvgPerDayReport({ buildPreview, onGenerated }: {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
-    <main className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_260px]">
+    <main className="report-workbench">
       <div className="min-w-0 space-y-5">
-      <div className="grid items-stretch gap-4 md:grid-cols-2">
+      <div className="report-input-grid">
         {([
           { id: "avg-per-day-sample", title: "Sample Employee Excel", file: sample, setFile: setSample },
           { id: "avg-per-day-source", title: "Avg Report Excel", file: source, setFile: setSource },
@@ -78,7 +78,7 @@ export function AvgPerDayReport({ buildPreview, onGenerated }: {
       </div>
       <Card className="flex flex-col gap-4 border-border bg-card p-6 shadow-[var(--shadow-soft)] md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
-          <div className="text-xs font-bold uppercase text-primary">Step 3</div>
+          <div className="text-xs font-semibold text-primary">Step 3</div>
           <h2 className="mt-1 text-lg font-semibold text-foreground">Generate Avg. Per Day report</h2>
           <p className="text-sm text-muted-foreground">Match employee IDs and copy Morning Calls, Evening Calls, Total Calls, Avg. Call Per Day., and Field Days into your sample.</p>
         </div>
@@ -105,7 +105,7 @@ export function AvgPerDayReport({ buildPreview, onGenerated }: {
         <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold uppercase text-primary">Run status</div>
+              <div className="text-xs font-semibold text-primary">Run status</div>
               <h2 className="mt-1 text-base font-semibold text-foreground">Avg. Per Day workspace</h2>
             </div>
             <ShieldCheck className="h-5 w-5 shrink-0 text-primary" />
@@ -120,7 +120,7 @@ export function AvgPerDayReport({ buildPreview, onGenerated }: {
               <div key={label} className="flex min-w-0 items-center gap-2 text-sm">
                 <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${done
                   ? "border-success bg-success text-success-foreground"
-                  : "border-white/40 bg-muted text-muted-foreground shadow-[var(--shadow-inset)]"}`}>
+                  : "border-border bg-muted text-muted-foreground shadow-[var(--shadow-inset)]"}`}>
                   {done && <Check className="h-3 w-3" />}
                 </span>
                 <span className={done ? "min-w-0 text-foreground" : "min-w-0 text-muted-foreground"}>{label}</span>

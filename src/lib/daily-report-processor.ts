@@ -129,17 +129,17 @@ interface CallLogColumns {
   teamCol?: number;
 }
 
-const SELFIE_WARNING_FILL: ExcelJS.Fill = {
+const SELFIE_WARNING_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFFF00" },
-};
+} satisfies ExcelJS.Fill;
 
-const SELFIE_ZERO_FILL: ExcelJS.Fill = {
+const SELFIE_ZERO_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFBF00" },
-};
+} satisfies ExcelJS.Fill;
 
 const SELFIE_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: "thin", color: { argb: "FF000000" } },
@@ -266,9 +266,7 @@ export async function processBulkDailyReports(
   callLogFile: File | File[],
   teamsWorkbookFile: File,
   selfieFileOrProgress?:
-    | File
-    | File[]
-    | ((progress: { current: number; total: number; teamName: string }) => void),
+    File | File[] | ((progress: { current: number; total: number; teamName: string }) => void),
   onProgress?: (progress: { current: number; total: number; teamName: string }) => void,
 ): Promise<BulkDailyReportResult> {
   const callLog = await readCallLogs(callLogFile);
@@ -420,8 +418,10 @@ function buildDailySelfieWarnings(
     ...(unmatchedEmployees.length
       ? [`${unmatchedEmployees.length} call log employee(s) were not found in the template.`]
       : []),
-    ...(callLog.selfieFallbackMatches
-      ? [`${callLog.selfieFallbackMatches} employee selfie count(s) used fallback matching.`]
+    ...(callLog.selfieFileCount && callLog.summaries.some((summary) => !summary.dates.size)
+      ? [
+          "Some call-log employees have no readable call date. Their selfies were left as 0; no monthly totals were used.",
+        ]
       : []),
     ...(callLog.selfieEmptyFiles
       ? [`${callLog.selfieEmptyFiles} selfie workbook(s) were empty and could not be counted.`]
@@ -436,7 +436,7 @@ function buildDailySelfieWarnings(
       : []),
     ...(callLog.selfieMissingSources
       ? [
-          `${callLog.selfieMissingSources} matched employee row(s) had no selfie workbook matched by employee code or unique name.`,
+          `${callLog.selfieMissingSources} matched employee row(s) had no selfie workbook matched by employee code. Name-only files are not used.`,
         ]
       : []),
     ...(callLog.selfieAmbiguousNameMatches
@@ -1087,11 +1087,9 @@ async function applySelfiesToCallLog(
       continue;
     }
 
-    const usedFallback = match.reason !== "code";
     callLog.selfieMatchedEmployees++;
     const resolved = resolveSelfieCountForDates(summary.dates, match.source.dateCounts);
     summary.selfies = resolved.count;
-    if (usedFallback || resolved.usedFallback) callLog.selfieFallbackMatches++;
     if (resolved.dateMissed) callLog.selfieDateMisses++;
   }
 }
@@ -1164,12 +1162,8 @@ function findSelfieSourceForSummary(
   summary: CallSummary,
   selfieData: SelfieData,
 ): SelfieMatchResult {
-  const byCode = findSelfieSourceForEmployeeCode(summary.code, selfieData);
-  if (byCode.source) return byCode;
-
-  const byName = findSelfieSourceForEmployeeName(summary.name, selfieData);
-  if (byName.source) return byName;
-  return byCode;
+  // Names are not employee identifiers: never borrow another employee's images.
+  return findSelfieSourceForEmployeeCode(summary.code, selfieData);
 }
 
 function findSelfieSourceForEmployeeCode(
@@ -1180,39 +1174,6 @@ function findSelfieSourceForEmployeeCode(
   return byCode ? { source: byCode, reason: "code" } : { reason: "missing-source" };
 }
 
-function findSelfieSourceForEmployeeName(
-  name: string,
-  selfieData: SelfieData,
-): SelfieMatchResult {
-  const normalizedName = personNameKey(name);
-  if (!normalizedName) return { reason: "missing-source" };
-
-  const candidates = selfieData.byName.get(normalizedName) ?? [];
-  if (!candidates.length) {
-    const similarMatches = [...selfieData.sources].filter((source) =>
-      selfieNamesMatch(source.nameKey, normalizedName),
-    );
-    if (similarMatches.length === 1) return { source: similarMatches[0], reason: "similar-name" };
-    if (similarMatches.length > 1) return { reason: "ambiguous-name" };
-    return { reason: "missing-source" };
-  }
-
-  const exactMatches = candidates.filter(
-    (source) =>
-      personNameKey(source.name) === normalizedName ||
-      normalize(source.name) === normalize(name) ||
-      selfieNamesMatch(source.name, name),
-  );
-  if (exactMatches.length === 1) return { source: exactMatches[0], reason: "exact-name" };
-  if (exactMatches.length > 1) return { reason: "ambiguous-name" };
-
-  const similarMatches = candidates.filter((source) => selfieNamesMatch(source.name, name));
-  if (similarMatches.length === 1) return { source: similarMatches[0], reason: "similar-name" };
-  if (similarMatches.length > 1) return { reason: "ambiguous-name" };
-
-  return { reason: "missing-source" };
-}
-
 function resolveSelfieCountForDates(
   callDates: Set<string>,
   selfieDateCounts: Map<string, number>,
@@ -1221,14 +1182,11 @@ function resolveSelfieCountForDates(
     (sum, date) => sum + (selfieDateCounts.get(date) ?? 0),
     0,
   );
-  if (exactCount > 0) return { count: exactCount, usedFallback: false, dateMissed: false };
-
-  const totalCount = [...selfieDateCounts.values()].reduce((sum, count) => sum + count, 0);
-  const sourceHasImages = totalCount > 0;
+  const sourceHasImages = [...selfieDateCounts.values()].some((count) => count > 0);
   return {
-    count: sourceHasImages ? totalCount : 0,
-    usedFallback: sourceHasImages,
-    dateMissed: callDates.size > 0 && sourceHasImages,
+    count: exactCount,
+    usedFallback: false,
+    dateMissed: callDates.size > 0 && exactCount === 0 && sourceHasImages,
   };
 }
 
@@ -1240,7 +1198,8 @@ function resolveSelfieCountForTemplateEmployee(
   if (!selfieData) return null;
   const match = findSelfieSourceForEmployeeCode(code, selfieData);
   if (!match.source) return null;
-  if (!reportDates.size) return null;
+  // Without an employee call row, only a single unambiguous report date is safe.
+  if (reportDates.size !== 1) return 0;
   const resolved = resolveSelfieCountForDates(reportDates, match.source.dateCounts);
   return resolved.count;
 }
@@ -1337,7 +1296,10 @@ function extractEmployeeCodeFromText(value: string): string {
 function isImageMessage(body: string, type: string): boolean {
   const normalizedBody = normalize(body);
   const normalizedType = normalize(type);
-  return normalizedBody.includes("image") || normalizedType === "image";
+  // WhatsApp extension exports image messages as type "chat" with this exact placeholder.
+  // Ordinary chat text mentioning images must not be counted as a selfie.
+  if (normalizedBody === "【image】") return true;
+  return normalizedType ? normalizedType === "image" : /\bimage\b/.test(normalizedBody);
 }
 
 function extractDailyRemarks(meetingTypeText: string): string[] {
@@ -1493,16 +1455,23 @@ function parseTimeToMinutes(value: string): number | null {
 
 function ensureDailyTemplateColumns(workbook: ExcelJS.Workbook): void {
   const fields = [
-    ["planned", "Planned"], ["unplanned", "Unplanned"],
-    ["morning", "Mor"], ["evening", "Eve"], ["total", "Total"], ["cp", "Cp"],
+    ["planned", "Planned"],
+    ["unplanned", "Unplanned"],
+    ["morning", "Mor"],
+    ["evening", "Eve"],
+    ["total", "Total"],
+    ["cp", "Cp"],
   ] as const;
   for (const sheet of workbook.worksheets) {
     for (let r = 1; r <= Math.min(sheet.rowCount, 12); r++) {
       const header = sheet.getRow(r);
       const labels = new Map<string, number>();
       header.eachCell((cell, col) => labels.set(normalize(cellText(cell)), col));
-      if (!findHeader(labels, TEMPLATE_HEADER_HINTS.code, false)
-        || !findHeader(labels, TEMPLATE_HEADER_HINTS.name, false)) continue;
+      if (
+        !findHeader(labels, TEMPLATE_HEADER_HINTS.code, false) ||
+        !findHeader(labels, TEMPLATE_HEADER_HINTS.name, false)
+      )
+        continue;
       let lastCol = sheet.columnCount;
       const styleCol = findLastUsedColumn(sheet, r);
       for (const [key, label] of fields) {
@@ -2020,31 +1989,40 @@ function selfieNamesMatch(a: string, b: string): boolean {
 }
 
 function normalizeDateKey(value: unknown, text: string): string {
+  const key = (year: number, month: number, day: number): string => {
+    if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return "";
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    )
+      return "";
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  };
+  // ExcelJS reads workbook date cells as UTC dates, independent of browser timezone.
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return localDateKey(value);
+    return key(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate());
   }
-
+  if (typeof value === "number" && Number.isFinite(value) && value >= 1 && value < 2958466) {
+    const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
+    return key(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+  }
   const raw = String(text ?? "").trim();
-  const iso = raw.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
-  if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
-
+  if (!raw) return "";
+  const iso = raw.match(/\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?!\d)/);
+  if (iso) return key(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   const slash = raw.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
   if (slash) {
-    const year = slash[3].length === 2 ? `20${slash[3]}` : slash[3];
-    return `${year}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
+    const year = slash[3].length === 2 ? 2000 + Number(slash[3]) : Number(slash[3]);
+    return key(year, Number(slash[2]), Number(slash[1]));
   }
-
+  // Accept named-month dates, but never reinterpret time-only or numeric text as dates.
+  if (!/[a-z]{3}/i.test(raw) || !/\b\d{4}\b/.test(raw)) return "";
   const parsed = new Date(raw);
-  if (!Number.isNaN(parsed.getTime())) return localDateKey(parsed);
-  return "";
-}
-
-function localDateKey(date: Date): string {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
+  return Number.isNaN(parsed.getTime())
+    ? ""
+    : key(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
 }
 
 function formatTime(value: unknown, text: string): string {

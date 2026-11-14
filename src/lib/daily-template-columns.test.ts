@@ -31,7 +31,9 @@ test("Daily Report adds missing metrics while preserving employee columns, style
     const output = new ExcelJS.Workbook();
     await output.xlsx.load(await result.blob.arrayBuffer());
     const out = output.worksheets[0];
-    assert.deepEqual(out.getRow(3).values.slice(1, 7), [1, "LHR", "123", "Ali", "Lahore", "MIO"]);
+    const rowValues = out.getRow(3).values;
+    assert.ok(Array.isArray(rowValues));
+    assert.deepEqual(rowValues.slice(1, 7), [1, "LHR", "123", "Ali", "Lahore", "MIO"]);
     assert.equal(out.getCell("A1").value, "Team A");
     assert.equal(out.getCell("B1").isMerged, true);
     for (const [aliases, value] of [[ ["Planned"], 1 ], [ ["Unplanned"], 1 ], [ ["Mor", "Morning"], 1 ], [ ["Eve"], 1 ], [ ["Total"], 2 ]] as const) {
