@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { readMonthlySelfieCounts } from "./monthly-selfie-counts.ts";
 
 export interface MonthlyPlannedResult {
   totalEmployees: number;
@@ -93,6 +94,16 @@ interface MutableMonthlyDayDetail {
   eveningFirstMinutes: number | null;
   eveningLastMinutes: number | null;
   activities: string[];
+  averageTimes: MonthlyAverageTimes;
+}
+
+// Precise endpoints are private to averages; daily details and performance rules
+// retain their existing minute-based calculations.
+interface MonthlyAverageTimes {
+  cpMinutes: number | null;
+  morningLastMinutes: number | null;
+  eveningFirstMinutes: number | null;
+  eveningLastMinutes: number | null;
 }
 
 interface MonthlyColumns {
@@ -140,8 +151,10 @@ const MONTHLY_LOW_WORKING_HOURS = 5;
 export async function processMonthlyPlannedReport(
   callLogFile: File | File[],
   templateFile: File,
+  selfieFiles: File[] = [],
 ): Promise<MonthlyPlannedResult> {
   const callLog = await readMonthlyCallLog(callLogFile);
+  const selfies = selfieFiles.length ? await readMonthlySelfieCounts(selfieFiles) : null;
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await templateFile.arrayBuffer());
   const candidateSheets = workbook.worksheets.filter((sheet) => findTemplateIdentityColumns(sheet));
@@ -159,6 +172,7 @@ export async function processMonthlyPlannedReport(
   for (const sheet of sheets) {
     const summaries = callLog.summaries;
     const result = fillMonthlyPlannedSheet(sheet, summaries, callLog.dates);
+    if (selfies) fillMonthlySelfies(sheet, selfies.counts);
     firstSheetName = firstSheetName || sheet.name;
     matchedEmployees += result.matchedEmployees;
     templateRows += result.templateRows;
@@ -178,9 +192,10 @@ export async function processMonthlyPlannedReport(
     totalEmployees: templateRows,
     matchedEmployees,
     unmatchedEmployees: [...unmatched],
-    warnings: unmatched.size
-      ? [`${unmatched.size} monthly call log employee(s) were not found in the sample file.`]
-      : [],
+    warnings: [
+      ...(unmatched.size ? [`${unmatched.size} monthly call log employee(s) were not found in the sample file.`] : []),
+      ...(selfies?.warnings ?? []),
+    ],
     debug: {
       sourceRows: callLog.sourceRows,
       faceToFaceRows: callLog.faceToFaceRows,
@@ -194,6 +209,37 @@ export async function processMonthlyPlannedReport(
     preview: preview.sort((a, b) => b.total - a.total).slice(0, 10),
     performanceRows,
   };
+}
+
+function fillMonthlySelfies(sheet: ExcelJS.Worksheet, counts: Map<string, number>) {
+  for (let r = 1; r <= Math.min(sheet.rowCount, 12); r++) {
+    const header = sheet.getRow(r);
+    const labels = new Map<string, number>();
+    header.eachCell((cell, col) => labels.set(normalize(cellText(cell)), col));
+    const codeCol = findHeader(labels, TEMPLATE_HEADER_HINTS.code, false);
+    const nameCol = findHeader(labels, TEMPLATE_HEADER_HINTS.name, false);
+    if (!codeCol || !nameCol) continue;
+    const col = labels.get("selfies count") ?? labels.get("selfies") ?? findLastUsedColumn(sheet) + 1;
+    const referenceCol = Math.max(1, col - 1);
+    header.getCell(col).value = "Selfies Count";
+    styleHeaderCell(header.getCell(col));
+    sheet.getColumn(col).width = 18;
+    if (r > 1) {
+      const title = sheet.getRow(r - 1).getCell(col);
+      title.value = "Monthly Planned Unplanned";
+      styleHeaderCell(title);
+    }
+    for (let rowNumber = r + 1; rowNumber <= sheet.rowCount; rowNumber++) {
+      const row = sheet.getRow(rowNumber);
+      const code = normalizeEmployeeCode(cellText(row.getCell(codeCol)));
+      if (!code) continue;
+      const cell = row.getCell(col);
+      cell.style = structuredClone(row.getCell(referenceCol).style);
+      cell.value = counts.get(code) ?? 0;
+      cell.numFmt = "0";
+    }
+    return;
+  }
 }
 
 function fillMonthlyPlannedSheet(
@@ -258,25 +304,21 @@ function fillMonthlyPlannedSheet(
     row.getCell(columns.totalMorningCallsCol).value = match.morningCalls;
     row.getCell(columns.totalEveningCallsCol).value = match.eveningCalls;
     row.getCell(columns.totalCallsAvgCol).value = average(match.totalCalls, days);
-    const cpAvgTime = averageTime([...match.dailyDetails.values()].flatMap((day) => day.cpMinutes === null ? [] : [day.cpMinutes]));
+    const cpAvgTime = averageTime([...match.dailyDetails.values()].flatMap((day) => day.averageTimes.cpMinutes === null ? [] : [day.averageTimes.cpMinutes]));
     row.getCell(columns.cpAvgTimeCol).value = cpAvgTime;
-    const workingDayDetails = dailyDetails.filter((detail) => detail.totalCalls > 0);
-    const hasMorningTimes = (detail: MonthlyPlannedDayDetail) => {
-      const source = match.dailyDetails.get(detail.date)!;
-      return source.cpMinutes !== null && source.morningLastMinutes !== null && source.morningLastMinutes >= source.cpMinutes;
-    };
-    const hasEveningTimes = (detail: MonthlyPlannedDayDetail) => {
-      const source = match.dailyDetails.get(detail.date)!;
-      return source.eveningFirstMinutes !== null && source.eveningLastMinutes !== null;
-    };
+    const workingDayDetails = [...match.dailyDetails.values()].filter((day) => day.totalCalls > 0).map((day) => day.averageTimes);
+    const hasMorningTimes = (day: MonthlyAverageTimes) => day.cpMinutes !== null && day.morningLastMinutes !== null && day.morningLastMinutes >= day.cpMinutes;
+    const hasEveningTimes = (day: MonthlyAverageTimes) => day.eveningFirstMinutes !== null && day.eveningLastMinutes !== null;
+    const morningMinutes = (day: MonthlyAverageTimes) => shiftMinutes(day.cpMinutes, null, day.morningLastMinutes);
+    const eveningMinutes = (day: MonthlyAverageTimes) => shiftMinutes(null, day.eveningFirstMinutes, day.eveningLastMinutes);
     row.getCell(columns.morningWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter(hasMorningTimes).map((detail) => detail.morningMinutes),
+      workingDayDetails.filter(hasMorningTimes).map(morningMinutes),
     );
     row.getCell(columns.eveningWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter(hasEveningTimes).map((detail) => detail.eveningMinutes),
+      workingDayDetails.filter(hasEveningTimes).map(eveningMinutes),
     );
     row.getCell(columns.totalWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter((detail) => hasMorningTimes(detail) || hasEveningTimes(detail)).map((detail) => detail.totalWorkingMinutes),
+      workingDayDetails.filter((day) => hasMorningTimes(day) || hasEveningTimes(day)).map((day) => morningMinutes(day) + eveningMinutes(day)),
     );
     styleMonthlyCells(row, columns);
 
@@ -395,6 +437,7 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
           dates.add(dateKey);
         }
         const day = dateKey ? ensureMonthlyDayDetail(summary, dateKey) : null;
+        const preciseTime = preciseTimeToMinutes(row.getCell(columns.startTimeCol).value, cellText(row.getCell(columns.startTimeCol)));
 
         if (isContactPoint) {
           contactPointRows++;
@@ -406,6 +449,8 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
             summary.cpTimes.push(cpTime);
             if (day)
               day.cpMinutes = day.cpMinutes === null ? cpTime : Math.min(day.cpMinutes, cpTime);
+            if (day && preciseTime >= 0)
+              day.averageTimes.cpMinutes = minNullable(day.averageTimes.cpMinutes, preciseTime);
           }
           continue;
         }
@@ -438,12 +483,17 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
             if (callTime >= 0) {
               day.morningFirstMinutes = minNullable(day.morningFirstMinutes, callTime);
               day.morningLastMinutes = maxNullable(day.morningLastMinutes, callTime);
+              if (preciseTime >= 0) day.averageTimes.morningLastMinutes = maxNullable(day.averageTimes.morningLastMinutes, preciseTime);
             }
           } else if (shift === "evening") {
             day.eveningCalls++;
             if (callTime >= 0) {
               day.eveningFirstMinutes = minNullable(day.eveningFirstMinutes, callTime);
               day.eveningLastMinutes = maxNullable(day.eveningLastMinutes, callTime);
+              if (preciseTime >= 0) {
+                day.averageTimes.eveningFirstMinutes = minNullable(day.averageTimes.eveningFirstMinutes, preciseTime);
+                day.averageTimes.eveningLastMinutes = maxNullable(day.averageTimes.eveningLastMinutes, preciseTime);
+              }
             }
           }
         }
@@ -693,6 +743,7 @@ function ensureMonthlyDayDetail(summary: MonthlySummary, date: string): MutableM
     eveningFirstMinutes: null,
     eveningLastMinutes: null,
     activities: [],
+    averageTimes: { cpMinutes: null, morningLastMinutes: null, eveningFirstMinutes: null, eveningLastMinutes: null },
   };
   summary.dailyDetails.set(date, detail);
   return detail;
@@ -831,20 +882,35 @@ function maxNullable(a: number | null, b: number | null): number | null {
 
 function averageTime(minutes: number[]): string {
   if (!minutes.length) return "";
-  const averageMinutes = Math.round(
-    minutes.reduce((sum, minute) => sum + minute, 0) / minutes.length,
-  );
-  return minutesToTime(averageMinutes);
+  const seconds = averageSeconds(minutes);
+  const time = minutesToTime(Math.floor(seconds / 60));
+  return seconds % 60 ? time.replace(" ", `:${String(seconds % 60).padStart(2, "0")} `) : time;
 }
 
 function averageWorkingTime(minutes: number[]): string {
   if (!minutes.length) return "";
-  const averageMinutes = Math.round(
-    minutes.reduce((sum, minute) => sum + minute, 0) / minutes.length,
-  );
-  const hours = Math.floor(averageMinutes / 60);
-  const mins = averageMinutes % 60;
-  return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} min`;
+  const seconds = averageSeconds(minutes);
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor(seconds / 60) % 60;
+  return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} min${seconds % 60 ? ` ${seconds % 60} sec` : ""}`;
+}
+
+function averageSeconds(minutes: number[]): number {
+  return Math.round(minutes.reduce((sum, minute) => sum + Math.round(minute * 60), 0) / minutes.length);
+}
+
+function preciseTimeToMinutes(value: unknown, text: string): number {
+  if (value instanceof Date) return value.getUTCHours() * 60 + value.getUTCMinutes() + value.getUTCSeconds() / 60;
+  if (typeof value === "number" && Number.isFinite(value)) return (Math.round(((value % 1 + 1) % 1) * 86400) % 86400) / 60;
+  const match = String(text ?? "").match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?\b/i);
+  if (!match) return -1;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = Number(match[3] ?? 0);
+  const suffix = match[4]?.toUpperCase();
+  if (minute > 59 || second > 59 || (suffix ? hour < 1 || hour > 12 : hour > 23)) return -1;
+  if (suffix) hour = hour % 12 + (suffix === "PM" ? 12 : 0);
+  return hour * 60 + minute + second / 60;
 }
 
 function minutesToTimeOrBlank(totalMinutes: number | null): string {

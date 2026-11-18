@@ -35,7 +35,9 @@
  }
  function listGroups(){
    const s=getStore();const all=collectionArray(s.Chat)||[];
-   const groups=all.filter(c=>groupId(c).endsWith('@g.us')).map(c=>({id:groupId(c),name:title(c),archived:!!(c.archive||c.archived||c.isArchived)}))
+   // Chat.name can retain an old label after the group subject has changed.
+   const syncName=c=>str((s.GroupMetadata?.get?.(c.id)||s.WAWebGroupMetadataCollection?.get?.(c.id)||c.groupMetadata)?.subject)||str(c.formattedTitle)||title(c);
+   const groups=all.filter(c=>groupId(c).endsWith('@g.us')).map(c=>({id:groupId(c),name:syncName(c),archived:!!(c.archive||c.archived||c.isArchived)}))
      .filter(g=>g.name).sort((a,b)=>a.name.localeCompare(b.name));
    return {groups,totalChats:all.length,source:'WhatsApp cached chat collection'};
  }
@@ -135,6 +137,12 @@
    const {id,action,args}=e.data;let response;
    try{
      if(action==='LIST')response={ok:true,...listGroups()};
+     else if(action==='GROUP_DIAGNOSTIC'){
+       if(!globalThis.WAGroupSyncDiagnostic)throw Error('Reload extension and refresh WhatsApp Web to enable sync diagnostics.');
+       const report=globalThis.WAGroupSyncDiagnostic.collect();
+       report.bridgeResponses=[{ok:true,...listGroups()}];
+       response={ok:true,report};
+     }
      else if(action==='EXPORT')response={ok:true,...await exportGroup(args||{})};
      else response={ok:false,error:'Unsupported action'};
    }catch(err){response={ok:false,error:err?.message||String(err)}}

@@ -27,7 +27,7 @@
       <section aria-labelledby="groups-heading">
         <div class="section-head">
           <h2 id="groups-heading">Groups</h2>
-          <button id="refresh" type="button" class="textbutton">Scan groups</button>
+          <button id="refresh" type="button" class="textbutton">Sync groups</button>
         </div>
         <div class="searchline">
           <label class="sr-only" for="search">Search WhatsApp groups</label
@@ -89,6 +89,8 @@
       </details>
       <details class="about-panel">
         <summary>About your exports</summary>
+        <div><button id="syncdiagnostic" type="button" class="textbutton">Download sync diagnostic</button></div>
+        <p id="syncdiagnosticstatus" class="help" role="status" aria-live="polite"></p>
         <label class="help"><input id="rawarchive" type="checkbox"> Raw archive (unverified images; not visit counts)</label>
         <p class="help">
           Messages stay on your device. Exports include exact message IDs; image messages are not

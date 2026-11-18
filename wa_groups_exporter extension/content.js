@@ -13,10 +13,17 @@
  });
  async function sync(){const data=await page('LIST',{},12000);
    const saved=(await chrome.storage.local.get(KEY))[KEY]||{};
-   const map=new Map((saved.groups||[]).map(g=>[g.id,g]));
-   for(const group of data.groups)map.set(group.id,group);
+   if(!Array.isArray(data.groups))throw Error('WhatsApp returned an invalid group list. Saved groups kept.');
+   if(!data.groups.length)return {groups:saved.groups||[],live:0,totalChats:data.totalChats};
+   const previous=new Map((saved.groups||[]).map(g=>[g.id,g]));
+   const map=new Map(),profiles={...saved.profiles};
+   for(const group of data.groups){
+     const old=previous.get(group.id);
+     map.set(group.id,old?{...old,name:group.name}:group);
+     if(old&&old.name!==group.name&&Object.hasOwn(profiles,old.name)&&!Object.hasOwn(profiles,group.name))profiles[group.name]=profiles[old.name];
+   }
    const merged=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name));
-   const next={...saved,groups:merged,lastSync:new Date().toISOString(),source:'WhatsApp cached group records',countLive:data.groups.length};
+   const next={...saved,groups:merged,selectedIds:(saved.selectedIds||[]).filter(id=>map.has(id)),profiles,lastSync:new Date().toISOString(),source:'WhatsApp cached group records',countLive:data.groups.length};
    await chrome.storage.local.set({[KEY]:next});return {groups:merged,live:data.groups.length,totalChats:data.totalChats};
  }
  async function update(fields){const v=(await chrome.storage.local.get(JOB))[JOB]||{};
@@ -53,6 +60,7 @@
    (async()=>{
      if(msg?.type==='PING')return {ok:true};
      if(msg?.type==='SYNC_GROUPS')return await sync();
+     if(msg?.type==='GROUP_DIAGNOSTIC')return await page('GROUP_DIAGNOSTIC',{},12000);
      if(msg?.type==='START_JOB')return await run(msg);
      if(msg?.type==='STOP_JOB'){stopped=true;return {ok:true}}
      return {error:'Unknown command'};

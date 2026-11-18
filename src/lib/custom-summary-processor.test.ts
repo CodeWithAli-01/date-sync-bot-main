@@ -3,6 +3,57 @@ import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { processCustomSummaryReport } from "./custom-summary-processor.ts";
 
+test("monthly KPI uses employee Code rather than territory T Code in call-status exports", async () => {
+  const sampleFile = new File([await createWorkbook([
+    ["Employee Code", "Name"], [1031, "Sample name"], [4067, "Sample name"],
+  ])], "sample.xlsx");
+  const callReportFile = new File([await createWorkbook([
+    ["Team", "Zone", "Region", "Code", "Emp Name", "T Code.", "Designation", "Joining Date", "Total Calls", "Total Plannced Calls", "Total Unplanned Calls", "Total Happend Calls", "Total Unhappended Call", "Planned Happened Count", "Total Morning Call", "Total Evening Calls", "Planned Execution %", "Total Execution %"],
+    ["ALPHA 3", "CENTER", "Region", "1031", "Source name", "AP3C2-FSD1-03", "MIO", "2026-04-06", 164, null, 0, 164, 0, 164, 0, 164, 100, 100],
+    ["ALPHA 3", "CENTER", "Region", "4067", "Other source name", "AP3C1-VHR1-01", "MIO", "2026-10-01", 120, null, 84, 91, 29, 7, 12, 79, 100, 100],
+  ])], "Employee_Calls_Report_STATUS.xlsx");
+  const result = await processCustomSummaryReport({sampleFile, callReportFile, whatsappFiles: []});
+  assert.equal(result.matchedEmployees, 2);
+  assert.deepEqual(result.warnings, []);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await result.blob.arrayBuffer());
+  assert.deepEqual([3, 4, 5, 6, 7].map((col) => workbook.worksheets[0].getRow(2).getCell(col).value), [164, 0, 0, 164, 164]);
+  assert.deepEqual([3, 4, 5, 6, 7].map((col) => workbook.worksheets[0].getRow(3).getCell(col).value), [7, 84, 12, 79, 91]);
+});
+
+for (const [label, sourceRows] of [
+  ["Emp. ID and Total Calls aliases", [["Emp. ID", "Total Calls"], [12345, 74]]],
+  ["headers below ten title rows", [...Array.from({ length: 11 }, () => ["Report title"]), ["Emp. ID", "Employee Name", "Total Reported Calls"], [12345, "Different source name", 74]]],
+  ["employee ID below a territory header", [["T. Code", "Monthly Summary"], ["Territory Code", "Emp. ID", "Employee Name", "Total Reported Calls"], ["AP3-MIO", 12345, "Different source name", 74]]],
+] as const) {
+  test(`monthly KPI matches IDs with ${label}`, async () => {
+    const sampleFile = new File([await createWorkbook([["Employee Code", "Name", "Total"], [12345, "Sample name", 0]])], "sample.xlsx");
+    const callReportFile = new File([await createWorkbook(sourceRows.map((row) => [...row]))], "calls.xlsx");
+    const result = await processCustomSummaryReport({ sampleFile, callReportFile, whatsappFiles: [] });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await result.blob.arrayBuffer());
+    assert.equal(result.matchedEmployees, 1);
+    assert.equal(result.preview[0]?.total, 74);
+    assert.equal(workbook.worksheets[0].getCell("C2").value, 74);
+    assert.deepEqual(result.warnings, []);
+  });
+}
+
+test("monthly KPI keeps planned calls separate from unplanned calls", async () => {
+  for (const includePlanned of [true, false]) {
+    const sampleFile = new File([await createWorkbook([["Employee Code", "Name"], [12345, "Sample"]])], "sample.xlsx");
+    const callReportFile = new File([await createWorkbook([
+      ["Emp. ID", "Unplanned Calls", ...(includePlanned ? ["Planned Calls"] : []), "Total Calls"],
+      [12345, 7, ...(includePlanned ? [19] : []), 26],
+    ])], "calls.xlsx");
+    const result = await processCustomSummaryReport({ sampleFile, callReportFile, whatsappFiles: [] });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await result.blob.arrayBuffer());
+    assert.equal(workbook.worksheets[0].getCell("C2").value, includePlanned ? 19 : 0);
+    assert.equal(workbook.worksheets[0].getCell("D2").value, 7);
+  }
+});
+
 async function createWorkbook(rows: unknown[][]): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Test Sheet");

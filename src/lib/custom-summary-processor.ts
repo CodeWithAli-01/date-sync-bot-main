@@ -16,6 +16,8 @@ export interface ProcessCustomSummaryInput {
   whatsappFiles: File[];
 }
 
+const EMPLOYEE_CODE_HEADERS = ["employee code", "emp code", "employee id", "emp id", "code", "t code"];
+
 const REPORT_FIELD_ALIASES: Record<string, string[]> = {
   totalPlanCallDone: [
     "total plan call done individual",
@@ -24,18 +26,21 @@ const REPORT_FIELD_ALIASES: Record<string, string[]> = {
     "plan call done",
     "planned calls",
     "total planned",
+    "planned happened count",
   ],
   totalUnplannedCall: [
     "total unplanned call individual",
     "total unplanned call",
     "unplanned calls",
     "total unplanned",
+    "total unplanned calls",
   ],
   totalMorningCalls: [
     "total morning calls individual",
     "total morning calls",
     "morning calls",
     "morning total",
+    "total morning call",
   ],
   totalEveningCalls: [
     "total evening calls individual",
@@ -47,6 +52,8 @@ const REPORT_FIELD_ALIASES: Record<string, string[]> = {
     "total reported calls individual",
     "total reported calls",
     "reported calls",
+    "total happened calls",
+    "total happend calls",
     "total calls",
   ],
   avgCallPerDay: ["avg call per day", "average call per day", "avg calls per day"],
@@ -85,7 +92,7 @@ export async function processCustomSummaryReport({
     const headerRowIndex = findIdentityHeaderRow(sheet);
     if (!headerRowIndex) continue;
     const header = sheet.getRow(headerRowIndex);
-    const codeCol = findExactHeaderColumn(header, ["employee code", "emp code", "employee id", "emp id", "t code", "code"]);
+    const codeCol = findExactHeaderColumn(header, EMPLOYEE_CODE_HEADERS);
     const nameCol = findExactHeaderColumn(header, ["employee name", "emp name", "name"]);
     if (!codeCol && !nameCol) continue;
     const columns = new Map<string, number>();
@@ -146,11 +153,24 @@ function findExactHeaderColumn(row: ExcelJS.Row, hints: string[]): number {
 }
 
 function findIdentityHeaderRow(sheet: ExcelJS.Worksheet): number {
+  const codeHints = EMPLOYEE_CODE_HEADERS;
+  let bestRow = 0;
+  let bestScore = -1;
   for (let i = 1; i <= Math.min(sheet.rowCount, 30); i++) {
     const row = sheet.getRow(i);
-    if (findExactHeaderColumn(row, ["employee code", "emp code", "employee id", "emp id", "t code", "code"]) || findExactHeaderColumn(row, ["employee name", "emp name", "name"])) return i;
+    const codePriority = codeHints.findIndex((hint) => findExactHeaderColumn(row, [hint]) > 0);
+    const hasName = findExactHeaderColumn(row, ["employee name", "emp name", "name"]) > 0;
+    if (codePriority < 0 && !hasName) continue;
+    // Prefer employee identifiers over territory codes in grouped report headings.
+    // Repeated identity headers use the row containing the actual KPI labels.
+    const metricCount = Object.values(REPORT_FIELD_ALIASES).filter((aliases) => findExactHeaderColumn(row, aliases) > 0).length;
+    const score = (codePriority >= 0 ? (codeHints.length - codePriority) * 100 : 0) + metricCount * 2 + Number(hasName);
+    if (score > bestScore) {
+      bestScore = score;
+      bestRow = i;
+    }
   }
-  return 0;
+  return bestRow;
 }
 
 function normalizeEmployeeCode(value: string): string {
@@ -249,15 +269,7 @@ async function readEmployeeCallReport(file: File): Promise<Map<string, EmployeeM
 
   for (const sheet of workbook.worksheets) {
     const headerMap = detectCallHeaderMap(sheet);
-    const headerRowIndex = findHeaderRowIndex(sheet, [
-      "employee code",
-      "employee name",
-      "employee id",
-      "name",
-      "total reported calls",
-      "coverage",
-      "meeting days",
-    ]);
+    const headerRowIndex = findIdentityHeaderRow(sheet);
 
     if (!headerRowIndex) continue;
 
@@ -439,7 +451,7 @@ function detectCallHeaderMap(sheet: ExcelJS.Worksheet): {
     leaveDays: number;
   };
 } {
-  const firstRow = sheet.getRow(1);
+  const firstRow = sheet.getRow(findIdentityHeaderRow(sheet) || 1);
   const columns = {
     totalPlanCallDone:
       findHeaderColumn(firstRow, REPORT_FIELD_ALIASES.totalPlanCallDone) ||
@@ -477,7 +489,7 @@ function detectCallHeaderMap(sheet: ExcelJS.Worksheet): {
   };
 
   const identityHeader = sheet.getRow(findIdentityHeaderRow(sheet) || 1);
-  const codeCol = findExactHeaderColumn(identityHeader, ["employee code", "emp code", "employee id", "emp id", "t code", "code"]);
+  const codeCol = findExactHeaderColumn(identityHeader, EMPLOYEE_CODE_HEADERS);
   const nameCol =
     findHeaderColumn(firstRow, ["employee name", "emp name", "name"]) ||
     inferHeaderColumn(sheet, ["employee name", "emp name", "name"]);
@@ -508,27 +520,24 @@ function findHeaderRowIndex(sheet: ExcelJS.Worksheet, hints: string[]): number {
 }
 
 function findHeaderColumn(row: ExcelJS.Row, hints: string[]): number {
+  const exact = findExactHeaderColumn(row, hints);
+  if (exact) return exact;
   for (let col = 1; col <= row.cellCount; col++) {
     const value = normalizeText(readCellValue(row.getCell(col)));
     if (!value) continue;
     for (const hint of hints) {
-      if (value.includes(normalizeText(hint))) return col;
+      if (` ${value} `.includes(` ${normalizeText(hint)} `)) return col;
     }
   }
   return 0;
 }
 
 function inferHeaderColumn(sheet: ExcelJS.Worksheet, hints: string[]): number {
-  const maxRows = Math.min(sheet.rowCount, 10);
+  const maxRows = Math.min(sheet.rowCount, 30);
   for (let rowNumber = 1; rowNumber <= maxRows; rowNumber++) {
     const row = sheet.getRow(rowNumber);
-    for (let col = 1; col <= Math.max(row.cellCount, 10); col++) {
-      const value = normalizeText(readCellValue(row.getCell(col)));
-      if (!value) continue;
-      if (hints.some((hint) => value.includes(normalizeText(hint)))) {
-        return col;
-      }
-    }
+    const column = findHeaderColumn(row, hints);
+    if (column) return column;
   }
   return 0;
 }

@@ -17,6 +17,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { parsePdf, type PdfParseResult } from "@/lib/pdf-extractor";
 import { processExcel, type ProcessReport } from "@/lib/excel-processor";
 import { AvgPerDayReport } from "@/components/avg-per-day-report";
+import { MonthlySelfieUpload } from "@/components/monthly-selfie-upload";
 import { HelpSupport } from "@/components/help-support";
 import { LifeBuoy } from "lucide-react";
 import {
@@ -221,6 +222,7 @@ function HomePage() {
   const [coveragePreview, setCoveragePreview] = useState<SheetPreview | null>(null);
   const [coveragePreviewLoading, setCoveragePreviewLoading] = useState(false);
   const [monthlyPlannedCallLogFiles, setMonthlyPlannedCallLogFiles] = useState<File[]>([]);
+  const [monthlyPlannedSelfieFiles, setMonthlyPlannedSelfieFiles] = useState<File[]>([]);
   const [monthlyPlannedTemplateFile, setMonthlyPlannedTemplateFile] = useState<File | null>(null);
   const [monthlyPlannedProcessing, setMonthlyPlannedProcessing] = useState(false);
   const [monthlyPlannedReport, setMonthlyPlannedReport] = useState<MonthlyPlannedResult | null>(
@@ -1064,6 +1066,7 @@ function HomePage() {
       const result = await processMonthlyPlannedReport(
         monthlyPlannedCallLogFiles,
         monthlyPlannedTemplateFile,
+        monthlyPlannedSelfieFiles,
       );
       setMonthlyPlannedReport(result);
       await saveReportHistoryAndDatabase({
@@ -2130,12 +2133,20 @@ function HomePage() {
                   />
                 )}
               </UploadCard>
+              <MonthlySelfieUpload
+                files={monthlyPlannedSelfieFiles}
+                onChange={(files) => {
+                  setMonthlyPlannedSelfieFiles(files);
+                  setMonthlyPlannedReport(null);
+                  setMonthlyPlannedPreview(null);
+                }}
+              />
             </div>
 
             <Card className="border-border bg-card p-6 shadow-[var(--shadow-soft)]">
               <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                 <div>
-                  <div className="text-xs font-semibold text-primary">Step 3</div>
+                  <div className="text-xs font-semibold text-primary">Step 4</div>
                   <h2 className="mt-1 text-lg font-semibold text-foreground">
                     Generate monthly planned/unplanned report
                   </h2>
@@ -2208,6 +2219,12 @@ function HomePage() {
                   <Stat label="Sample rows" value={monthlyPlannedReport.debug.templateRows} />
                   <Stat label="Matched" value={monthlyPlannedReport.matchedEmployees} />
                 </div>
+
+                {monthlyPlannedReport.warnings.length > 0 && (
+                  <div role="status" className="mt-4 space-y-1 rounded-xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
+                    {monthlyPlannedReport.warnings.map((warning, index) => <p key={index} className="break-words">{warning}</p>)}
+                  </div>
+                )}
 
                 {monthlyPlannedReport.preview.length > 0 && (
                   <div className="mt-6">

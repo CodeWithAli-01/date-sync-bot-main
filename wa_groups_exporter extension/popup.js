@@ -65,12 +65,24 @@ async function load(){const data=await chrome.storage.local.get([KEY,'waGroupExc
 async function sync(){try{const data=await call({type:'SYNC_GROUPS'});if(data.error)throw Error(data.error);
  const state=(await chrome.storage.local.get(KEY))[KEY]||{};
  groups=state.groups||[];
+ selected=new Set(state.selectedIds||[]);profiles=state.profiles||{};
  if(!migrated){const old=(await chrome.storage.local.get('waGroupExcelV10')).waGroupExcelV10||{};for(const g of groups)if(old.names?.includes(g.name))selected.add(g.id);migrated=true}
  render();await save();if(!data.live){
      status(`WhatsApp connection OK; ${data.totalChats} chat records loaded but 0 group IDs found. ${groups.length} saved groups. Do not use an empty export.`,true);
-   }else status(`${data.live} groups discovered (${data.totalChats} chat records). ${selected.size} selected. No scrolling used.`);
+   }else status(`${data.live} groups discovered (${data.totalChats} chat records). ${selected.size} selected.`);
  }catch(e){status(e.message,true)}}
 $('refresh').onclick=sync;
+$('syncdiagnostic').onclick=async()=>{
+ const button=$('syncdiagnostic'),feedback=$('syncdiagnosticstatus');button.disabled=true;
+ feedback.textContent='Collecting sync diagnostic...';
+ try{
+   const result=await chrome.runtime.sendMessage({type:'DOWNLOAD_GROUP_DIAGNOSTIC'});
+   if(result?.error)throw Error(result.error);
+   if(!result?.ok||!Number.isInteger(result.id))throw Error('Diagnostic download did not start. Reload extension and retry.');
+   feedback.textContent='Download started: WA-group-sync-diagnostic.json. Check Chrome Downloads (Ctrl+J).';
+   status(feedback.textContent);
+ }catch(e){feedback.textContent=e.message;status(e.message,true)}finally{button.disabled=false}
+};
 $('search').oninput=render;
 $('all').onchange=async()=>{for(const g of shown())$('all').checked?selected.add(g.id):selected.delete(g.id);render();await save()};
 for(const id of ['from','to','image','location','text'])$(id).onchange=save;
@@ -88,7 +100,7 @@ async function job(){const j=(await chrome.storage.local.get(JOB))[JOB];if(!j){$
  $('job').textContent=`${j.status||''}: ${j.done||0}/${j.total||0}${j.current?' | '+j.current:''}\n${(j.logs||[]).slice(-2).join('\n')}${j.error?'\n'+j.error:''}`;
 }
 chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local')return;
- if(changes[JOB])job();if(changes[KEY]?.newValue?.groups){const next=changes[KEY].newValue.groups;if(JSON.stringify(next)!==JSON.stringify(groups)){groups=next;render()}}
+ if(changes[JOB])job();if(changes[KEY]?.newValue?.groups){const next=changes[KEY].newValue.groups;if(JSON.stringify(next)!==JSON.stringify(groups)){groups=next;const ids=new Set(next.map(g=>g.id));selected=new Set([...selected].filter(id=>ids.has(id)));profiles=changes[KEY].newValue.profiles||{};render()}}
 });
 (async()=>{try{await load();await job();await sync()}catch(e){status('Initialization failed: '+e.message,true);console.error(e)}})();
 
