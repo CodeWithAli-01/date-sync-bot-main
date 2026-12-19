@@ -31,6 +31,8 @@ export type WorkspaceModule =
   | "monthly-report"
   | "daily-report"
   | "doctor-coverage"
+  | "doctor-frequency"
+  | "duplicate-doctor-visit"
   | "monthly-planned"
   | "custom-report"
   | "avg-per-day"
@@ -49,7 +51,7 @@ const REPORT_TOOLS = [
   },
   {
     id: "monthly-report" as const,
-    title: "Monthly Report",
+    title: "PDF Monthly Report",
     text: "Match dated PDFs to your member workbook.",
     format: "PDF + Excel",
     icon: FileSpreadsheet,
@@ -62,27 +64,53 @@ const REPORT_TOOLS = [
     icon: Users,
   },
   {
+    id: "doctor-frequency" as const,
+    title: "Doctor Frequency",
+    text: "Check monthly visit counts and gaps between visits.",
+    format: "Excel workbooks",
+    icon: CalendarDays,
+  },
+  {
+    id: "duplicate-doctor-visit" as const,
+    title: "Duplicate Doctor Visit",
+    text: "Find doctors visited by different MIO employees.",
+    format: "Excel workbook",
+    icon: Users,
+  },
+  {
     id: "monthly-planned" as const,
-    title: "Planned Summary",
+    title: "Monthly Planned Summary",
     text: "Review planned activity and daily averages.",
     format: "Planning workbooks",
     icon: CalendarDays,
   },
   {
     id: "custom-report" as const,
-    title: "MREP Monthly Report",
+    title: "EMPLOYES WISE REPORT",
     text: "Bring monthly workbook activity into focus.",
     format: "Monthly analysis",
     icon: PieChart,
   },
   {
     id: "avg-per-day" as const,
-    title: "Avg. Per Day",
+    title: "Avg Per Day",
     text: "Calculate daily averages using employee IDs.",
     format: "Employee matching",
     icon: BarChart3,
   },
 ];
+
+const SIDEBAR_REPORT_ORDER = [
+  "daily-report",
+  "monthly-planned",
+  "doctor-coverage",
+  "doctor-frequency",
+  "duplicate-doctor-visit",
+  "avg-per-day",
+  "custom-report",
+  "monthly-report",
+] as const;
+const REPORT_TOOLS_BY_ID = new Map(REPORT_TOOLS.map((tool) => [tool.id, tool]));
 
 function WorkspaceAvatar({ name, photo }: { name: string; photo: string | null }) {
   const initials = name
@@ -216,7 +244,10 @@ export function WorkspaceShell({
           <div className="nav-section">Workspace</div>
           {navButton(null, "Overview", <Home />)}
           <div className="nav-section">Reporting tools</div>
-          {REPORT_TOOLS.map((tool) => navButton(tool.id, tool.title, <tool.icon />))}
+          {SIDEBAR_REPORT_ORDER.map((id) => {
+            const tool = REPORT_TOOLS_BY_ID.get(id);
+            return tool && navButton(tool.id, tool.title, <tool.icon />);
+          })}
           <div className="nav-section">Manage</div>
           {navButton("history", "Report history", <History />, onOpenHistory)}
           {navButton("help-support", "Help & support", <LifeBuoy />)}

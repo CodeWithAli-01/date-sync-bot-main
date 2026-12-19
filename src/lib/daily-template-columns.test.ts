@@ -60,3 +60,49 @@ test("bulk Daily Report accepts identity-only samples in multiple team sheets", 
   assert.equal(result.summary.length, 2);
   assert.ok(result.summary.every((item) => item.status === "success" && item.matchedEmployees === 1));
 });
+
+test("bulk Daily Report counts OFF calls by employee ID and keeps Remarks separate", async () => {
+  const log = new ExcelJS.Workbook();
+  const calls = log.addWorksheet("Call Log");
+  calls.addRow([
+    "Emp ID", "Employee Name", "Date", "Start Time", "Event Type", "Meeting Type", "Shift",
+    "Location Status", "Location Id", "Team",
+  ]);
+  calls.addRow(["123", "Ali Khan", "2026-12-16", "09:00", "Planned", "Face to Face Call", "Morning", " OFF ", 55, "Team A"]);
+  calls.addRow(["123", "Ali Khan", "2026-12-16", "17:00", "Unplanned", "Face to Face Call", "Evening", "ON", 55, "Team A"]);
+  calls.addRow(["123", "Ali Khan", "2026-12-16", "18:00", "Unplanned", "Chemist Call", "Evening", "UNMARKED CLINIC", null, "Team A"]);
+  calls.addRow(["456", "Ali Khan", "2026-12-16", "09:00", "Planned", "Face to Face Call", "Morning", "UNMARKED CALL", null, "Team B"]);
+  calls.addRow(["456", "Ali Khan", "2026-12-16", "10:00", "Planned", "Face to Face Call", "Morning", "OFFLINE", 55, "Team B"]);
+
+  for (const existingRedCalls of [false, true]) {
+    const template = new ExcelJS.Workbook();
+    const sheet = template.addWorksheet("Teams");
+    sheet.addRow([
+      "Employee Code", "Name", "Planned", "Unplanned", "Mor", "Eve",
+      ...(existingRedCalls ? ["Red Calls"] : []), "Total", "Cp", "Selfies", "Team", "Remarks",
+    ]);
+    sheet.addRow(["123", "A. Khan", null, null, null, null, ...(existingRedCalls ? ["old remark"] : []), null, null, null, "Team A"]);
+    sheet.addRow(["456", "Ali Khan", null, null, null, null, ...(existingRedCalls ? ["old remark"] : []), null, null, null, "Team B"]);
+    const result = await processBulkDailyReports(
+      await file(log, "call-log.xlsx"),
+      await file(template, "sample.xlsx"),
+    );
+    assert.equal(result.reportsGenerated, 2);
+    const output = new ExcelJS.Workbook();
+    await output.xlsx.load(await result.blob.arrayBuffer());
+    const report = output.worksheets[0];
+    const values = (row: number) => {
+      const byHeader = new Map<string, ExcelJS.CellValue>();
+      report.getRow(1).eachCell((cell, col) => {
+        byHeader.set(cell.text, report.getRow(row).getCell(col).value);
+      });
+      return byHeader;
+    };
+    assert.deepEqual(
+      ["Red Calls", "Mor", "Eve", "Total", "Team", "Remarks"].map((label) => values(2).get(label)),
+      [1, 1, 1, 2, "Team A", "Chemist Call"],
+    );
+    assert.equal(values(3).get("Red Calls"), 0);
+    assert.equal(values(3).get("Total"), 2);
+  }
+});

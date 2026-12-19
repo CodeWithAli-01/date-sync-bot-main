@@ -655,7 +655,7 @@ function employeeKeyFromName(name: string): string {
 }
 
 function parseEmployeeNameFromWhatsappFile(name: string): { code: string; name: string } {
-  const match = name.match(/(\d+)\s*[-_]\s*([^\.]+)/i);
+  const match = name.match(/(\d+)\s*[-_]\s*([^.]+)/i);
   const code = match ? match[1].trim() : "";
   const label = match ? match[2].replace(/\s+/g, " ").trim() : name.replace(/\.[^.]+$/i, "").trim();
   return { code, name: normalizeEmployeeName(label) };

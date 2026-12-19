@@ -71,7 +71,6 @@ interface MonthlySummary {
   name: string;
   teamName: string;
   sourceName: string;
-  days: Set<string>;
   cpTimes: number[];
   planned: number;
   unplanned: number;
@@ -87,6 +86,7 @@ interface MutableMonthlyDayDetail {
   planned: number;
   unplanned: number;
   totalCalls: number;
+  excludedFromCallAverages: boolean;
   morningCalls: number;
   morningFirstMinutes: number | null;
   morningLastMinutes: number | null;
@@ -107,6 +107,7 @@ interface MonthlyAverageTimes {
 }
 
 interface MonthlyColumns {
+  headerRow: number;
   codeCol: number;
   nameCol: number;
   regionCol?: number;
@@ -147,6 +148,10 @@ const MONTHLY_LOW_DAY_LIMIT = 10;
 const MONTHLY_LATE_CP_MINUTES = 11 * 60;
 const MONTHLY_LOW_CALL_LIMIT = 5;
 const MONTHLY_LOW_WORKING_HOURS = 5;
+const MILLISECONDS_PER_DAY = 86_400_000;
+const NON_CALL_AVERAGE_ACTIVITY =
+  /\b(?:meetings?|lunch(?:es)?|launch(?:es)?|trainings?|travel(?:l?ing|s)?|travling|tours?|head\s+office\s+visits?)\b/;
+const MONTHLY_DATA_BORDER = { style: "thin", color: { argb: "FF000000" } } satisfies ExcelJS.Border;
 
 export async function processMonthlyPlannedReport(
   callLogFile: File | File[],
@@ -171,8 +176,9 @@ export async function processMonthlyPlannedReport(
 
   for (const sheet of sheets) {
     const summaries = callLog.summaries;
-    const result = fillMonthlyPlannedSheet(sheet, summaries, callLog.dates);
-    if (selfies) fillMonthlySelfies(sheet, selfies.counts);
+    const result = fillMonthlyPlannedSheet(sheet, summaries, callLog.dates, callLog.workingDays);
+    if (selfies) fillMonthlySelfies(sheet, result.columns, selfies.counts);
+    extendMonthlyTitle(sheet, result.columns.headerRow);
     firstSheetName = firstSheetName || sheet.name;
     matchedEmployees += result.matchedEmployees;
     templateRows += result.templateRows;
@@ -211,34 +217,30 @@ export async function processMonthlyPlannedReport(
   };
 }
 
-function fillMonthlySelfies(sheet: ExcelJS.Worksheet, counts: Map<string, number>) {
-  for (let r = 1; r <= Math.min(sheet.rowCount, 12); r++) {
-    const header = sheet.getRow(r);
-    const labels = new Map<string, number>();
-    header.eachCell((cell, col) => labels.set(normalize(cellText(cell)), col));
-    const codeCol = findHeader(labels, TEMPLATE_HEADER_HINTS.code, false);
-    const nameCol = findHeader(labels, TEMPLATE_HEADER_HINTS.name, false);
-    if (!codeCol || !nameCol) continue;
-    const col = labels.get("selfies count") ?? labels.get("selfies") ?? findLastUsedColumn(sheet) + 1;
-    const referenceCol = Math.max(1, col - 1);
-    header.getCell(col).value = "Selfies Count";
-    styleHeaderCell(header.getCell(col));
+function fillMonthlySelfies(
+  sheet: ExcelJS.Worksheet,
+  columns: MonthlyColumns,
+  counts: Map<string, number>,
+) {
+  const header = sheet.getRow(columns.headerRow);
+  const labels = new Map<string, number>();
+  header.eachCell((cell, col) => labels.set(normalize(cellText(cell)), col));
+  const existing = labels.get("selfies count") ?? labels.get("selfies");
+  const col = existing ?? findLastUsedColumn(sheet) + 1;
+  const headerCell = header.getCell(col);
+  if (!existing) {
+    headerCell.style = structuredClone(header.getCell(columns.totalWorkingAvgCol).style);
     sheet.getColumn(col).width = 18;
-    if (r > 1) {
-      const title = sheet.getRow(r - 1).getCell(col);
-      title.value = "Monthly Planned Unplanned";
-      styleHeaderCell(title);
-    }
-    for (let rowNumber = r + 1; rowNumber <= sheet.rowCount; rowNumber++) {
-      const row = sheet.getRow(rowNumber);
-      const code = normalizeEmployeeCode(cellText(row.getCell(codeCol)));
-      if (!code) continue;
-      const cell = row.getCell(col);
-      cell.style = structuredClone(row.getCell(referenceCol).style);
-      cell.value = counts.get(code) ?? 0;
-      cell.numFmt = "0";
-    }
-    return;
+  }
+  headerCell.value = "Selfies Count";
+  for (let rowNumber = columns.headerRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
+    const row = sheet.getRow(rowNumber);
+    const code = normalizeEmployeeCode(cellText(row.getCell(columns.codeCol)));
+    if (!code) continue;
+    const cell = row.getCell(col);
+    if (!existing) styleMonthlyDataCell(cell, row.getCell(columns.nameCol));
+    cell.value = counts.get(code) ?? 0;
+    if (!cell.numFmt) cell.numFmt = "0";
   }
 }
 
@@ -246,6 +248,7 @@ function fillMonthlyPlannedSheet(
   sheet: ExcelJS.Worksheet,
   summaries: MonthlySummary[],
   dates: string[],
+  workingDays: number,
 ) {
   const summariesByCode = new Map(summaries.map((item) => [item.code, item]));
   const columns = ensureMonthlyColumns(sheet);
@@ -290,36 +293,26 @@ function fillMonthlyPlannedSheet(
       continue;
     }
 
-    const days = match.days.size;
+    const callAverages = monthlyCallAverages(match, workingDays);
     matchedEmployees++;
     matchedKeys.add(monthlySummaryKey(match));
 
     const dailyDetails = monthlyDailyDetails(match);
 
     row.getCell(columns.plannedCol).value = match.planned;
-    row.getCell(columns.plannedAvgCol).value = average(match.planned, days);
+    row.getCell(columns.plannedAvgCol).value = callAverages.planned;
     row.getCell(columns.unplannedCol).value = match.unplanned;
-    row.getCell(columns.unplannedAvgCol).value = average(match.unplanned, days);
+    row.getCell(columns.unplannedAvgCol).value = callAverages.unplanned;
     row.getCell(columns.totalCallsCol).value = match.totalCalls;
     row.getCell(columns.totalMorningCallsCol).value = match.morningCalls;
     row.getCell(columns.totalEveningCallsCol).value = match.eveningCalls;
-    row.getCell(columns.totalCallsAvgCol).value = average(match.totalCalls, days);
-    const cpAvgTime = averageTime([...match.dailyDetails.values()].flatMap((day) => day.averageTimes.cpMinutes === null ? [] : [day.averageTimes.cpMinutes]));
+    row.getCell(columns.totalCallsAvgCol).value = callAverages.total;
+    const { cpAvgTime, morningWorkingAvg, eveningWorkingAvg, totalWorkingAvg } =
+      monthlyTimeAverages(match);
     row.getCell(columns.cpAvgTimeCol).value = cpAvgTime;
-    const workingDayDetails = [...match.dailyDetails.values()].filter((day) => day.totalCalls > 0).map((day) => day.averageTimes);
-    const hasMorningTimes = (day: MonthlyAverageTimes) => day.cpMinutes !== null && day.morningLastMinutes !== null && day.morningLastMinutes >= day.cpMinutes;
-    const hasEveningTimes = (day: MonthlyAverageTimes) => day.eveningFirstMinutes !== null && day.eveningLastMinutes !== null;
-    const morningMinutes = (day: MonthlyAverageTimes) => shiftMinutes(day.cpMinutes, null, day.morningLastMinutes);
-    const eveningMinutes = (day: MonthlyAverageTimes) => shiftMinutes(null, day.eveningFirstMinutes, day.eveningLastMinutes);
-    row.getCell(columns.morningWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter(hasMorningTimes).map(morningMinutes),
-    );
-    row.getCell(columns.eveningWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter(hasEveningTimes).map(eveningMinutes),
-    );
-    row.getCell(columns.totalWorkingAvgCol).value = averageWorkingTime(
-      workingDayDetails.filter((day) => hasMorningTimes(day) || hasEveningTimes(day)).map((day) => morningMinutes(day) + eveningMinutes(day)),
-    );
+    row.getCell(columns.morningWorkingAvgCol).value = morningWorkingAvg;
+    row.getCell(columns.eveningWorkingAvgCol).value = eveningWorkingAvg;
+    row.getCell(columns.totalWorkingAvgCol).value = totalWorkingAvg;
     styleMonthlyCells(row, columns);
 
     const issueCounts = monthlyIssueCounts(dailyDetails);
@@ -349,19 +342,23 @@ function fillMonthlyPlannedSheet(
     });
   }
 
-  return { matchedEmployees, templateRows, matchedKeys, preview, performanceRows };
+  return { columns, matchedEmployees, templateRows, matchedKeys, preview, performanceRows };
 }
 
 async function readMonthlyCallLog(input: File | File[]): Promise<{
   summaries: MonthlySummary[];
   dates: string[];
+  workingDays: number;
   sourceRows: number;
   faceToFaceRows: number;
   contactPointRows: number;
 }> {
   const files = Array.isArray(input) ? input : [input];
+  const seenCallIds = files.length > 1 ? new Set<string>() : undefined;
   const byCode = new Map<string, MonthlySummary>();
   const dates = new Set<string>();
+  let firstDay = Infinity;
+  let lastDay = -Infinity;
   let sourceRows = 0;
   let faceToFaceRows = 0;
   let contactPointRows = 0;
@@ -386,17 +383,25 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
         const code = normalizeEmployeeCode(cellText(row.getCell(columns.codeCol)));
         if (!code) continue;
 
+        const dateCell = row.getCell(columns.dateCol);
+        const dateKey = normalizeDateKey(dateCell.value, cellText(dateCell));
+        if (isMonthlyCalendarDate(dateKey)) {
+          const date = Date.parse(dateKey);
+          firstDay = Math.min(firstDay, date);
+          lastDay = Math.max(lastDay, date);
+        }
         const meetingTypeText = cellText(row.getCell(columns.meetingTypeCol)).trim();
         const meetingType = normalize(meetingTypeText);
         if (!meetingType) continue;
+        if (seenCallIds && columns.callIdCol) {
+          const callId = cellText(row.getCell(columns.callIdCol)).trim();
+          if (callId && seenCallIds.has(callId)) continue;
+          if (callId) seenCallIds.add(callId);
+        }
 
         const name = cellText(row.getCell(columns.nameCol)).trim();
         const eventType = normalize(cellText(row.getCell(columns.eventTypeCol)));
         const shift = columns.shiftCol ? normalizeShift(cellText(row.getCell(columns.shiftCol))) : "";
-        const dateKey = normalizeDateKey(
-          row.getCell(columns.dateCol).value,
-          cellText(row.getCell(columns.dateCol)),
-        );
         const teamName = columns.teamCol ? cellText(row.getCell(columns.teamCol)).trim() : "";
         const sourceName = `${file.name} ${sheet.name}`;
         const summaryKey = code;
@@ -407,7 +412,6 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
             name,
             teamName: teamName || sheet.name,
             sourceName,
-            days: new Set<string>(),
             cpTimes: [],
             planned: 0,
             unplanned: 0,
@@ -432,11 +436,11 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
         const isPlannedCall = matchesAny(eventType, ["planned", "planned call", "plannedcall"]);
         const isUnplannedCall = matchesAny(eventType, ["unplanned", "unplanned call", "unplannedcall"]);
 
-        if (dateKey && isFaceToFaceCall) {
-          summary.days.add(dateKey);
-          dates.add(dateKey);
-        }
+        if (dateKey && isFaceToFaceCall) dates.add(dateKey);
         const day = dateKey ? ensureMonthlyDayDetail(summary, dateKey) : null;
+        if (day && NON_CALL_AVERAGE_ACTIVITY.test(meetingType)) {
+          day.excludedFromCallAverages = true;
+        }
         const preciseTime = preciseTimeToMinutes(row.getCell(columns.startTimeCol).value, cellText(row.getCell(columns.startTimeCol)));
 
         if (isContactPoint) {
@@ -504,6 +508,7 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
   return {
     summaries: [...byCode.values()],
     dates: [...dates].sort((a, b) => a.localeCompare(b)),
+    workingDays: monthlyWorkingDays(firstDay, lastDay),
     sourceRows,
     faceToFaceRows,
     contactPointRows,
@@ -543,6 +548,7 @@ function findMonthlyCallLogColumns(sheet: ExcelJS.Worksheet) {
     if (codeCol && nameCol && dateCol && startTimeCol && eventTypeCol && meetingTypeCol) {
       return {
         headerRow: rowNumber,
+        callIdCol: headers.get("call id"),
         codeCol,
         nameCol,
         dateCol,
@@ -585,22 +591,23 @@ function ensureMonthlyColumns(sheet: ExcelJS.Worksheet): MonthlyColumns {
     if (!codeCol || !nameCol) continue;
 
     const lastUsedCol = Math.max(findLastUsedColumn(sheet), nameCol);
-    const columns: Array<[keyof MonthlyColumns, string]> = [
-      ["plannedCol", "Total Planned"],
-      ["plannedAvgCol", "Planned Avg"],
-      ["unplannedCol", "Total Unplanned"],
-      ["unplannedAvgCol", "Unplanned Avg"],
-      ["totalCallsCol", "Total Calls"],
-      ["totalCallsAvgCol", "Total Calls Avg"],
-      ["cpAvgTimeCol", "CP Avg Time"],
+    const columns: Array<[keyof MonthlyColumns, string, ...string[]]> = [
+      ["plannedCol", "Total Planned", "planned"],
+      ["plannedAvgCol", "Planned Avg", "planned"],
+      ["unplannedCol", "Total Unplanned", "unplanned"],
+      ["unplannedAvgCol", "Unplanned Avg", "unplanned"],
+      ["totalMorningCallsCol", "Total Morning Calls", "mor", "morning"],
+      ["totalEveningCallsCol", "Total Evening Calls", "eve", "evening"],
+      ["totalCallsCol", "Total Calls", "total"],
+      ["totalCallsAvgCol", "Total Calls Avg", "total"],
+      ["cpAvgTimeCol", "CP Avg Time", "cp"],
       ["morningWorkingAvgCol", "Morning Working Avg"],
       ["eveningWorkingAvgCol", "Evening Working Avg"],
       ["totalWorkingAvgCol", "Total Working Avg"],
-      ["totalMorningCallsCol", "Total Morning Calls"],
-      ["totalEveningCallsCol", "Total Evening Calls"],
     ];
 
     const result: MonthlyColumns = {
+      headerRow: rowNumber,
       codeCol,
       nameCol,
       regionCol: regionCol || undefined,
@@ -619,20 +626,25 @@ function ensureMonthlyColumns(sheet: ExcelJS.Worksheet): MonthlyColumns {
       totalEveningCallsCol: 0,
     };
 
-    const titleRow = sheet.getRow(Math.max(1, rowNumber - 1));
+    const lastHeaderCol = Math.max(...labels.values());
     for (let index = 0; index < columns.length; index++) {
-      const [key, label] = columns[index];
+      const [key, label, ...sampleLabels] = columns[index];
       const col = lastUsedCol + index + 1;
       result[key] = col;
-      const titleCell = titleRow.getCell(col);
-      titleCell.value = "Monthly Planned Unplanned";
-      styleHeaderCell(titleCell);
       const cell = row.getCell(col);
+      const sampleCol = [normalize(label), ...sampleLabels]
+        .map((sampleLabel) => labels.get(sampleLabel))
+        .find((sampleCol) => sampleCol !== undefined);
+      cell.style = structuredClone(row.getCell(sampleCol ?? lastHeaderCol).style);
       cell.value = label;
-      styleHeaderCell(cell);
-      sheet.getColumn(col).width = Math.max(label.length + 4, 13);
+      const reportColumn = sheet.getColumn(col);
+      if (reportColumn.width === undefined) reportColumn.width = Math.max(label.length + 4, 13);
+      for (let dataRow = rowNumber + 1; dataRow <= sheet.rowCount; dataRow++) {
+        const employee = sheet.getRow(dataRow);
+        if (!normalizeEmployeeCode(cellText(employee.getCell(codeCol)))) continue;
+        styleMonthlyDataCell(employee.getCell(col), employee.getCell(sampleCol ?? nameCol));
+      }
     }
-    titleRow.commit();
     row.commit();
     return result;
   }
@@ -653,9 +665,7 @@ function styleMonthlyCells(row: ExcelJS.Row, columns: MonthlyColumns) {
   ]);
   for (const col of monthlyValueColumns(columns)) {
     const cell = row.getCell(col);
-    cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
-    cell.border = thinBorder();
-    if (!textColumns.has(col)) cell.numFmt = "0";
+    if (!cell.numFmt && !textColumns.has(col)) cell.numFmt = "0";
   }
 }
 
@@ -687,24 +697,43 @@ function findLastUsedColumn(sheet: ExcelJS.Worksheet): number {
   return lastUsedCol || sheet.columnCount;
 }
 
-function styleHeaderCell(cell: ExcelJS.Cell) {
-  cell.font = { ...(cell.font ?? {}), bold: true, color: { argb: "FF000000" } };
-  cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
-  cell.fill = {
-    type: "pattern",
-    pattern: "solid",
-    fgColor: { argb: "FFFFFF00" },
+function styleMonthlyDataCell(cell: ExcelJS.Cell, sample: ExcelJS.Cell) {
+  const style = structuredClone({ ...sample.style, ...cell.style });
+  cell.style = {
+    ...style,
+    font: { ...style.font, bold: false, color: { argb: "FF000000" } },
+    fill: { type: "pattern", pattern: "none" },
+    alignment: { ...style.alignment, horizontal: "center", vertical: "middle" },
+    border: {
+      top: MONTHLY_DATA_BORDER,
+      right: MONTHLY_DATA_BORDER,
+      bottom: MONTHLY_DATA_BORDER,
+      left: MONTHLY_DATA_BORDER,
+      ...style.border,
+    },
   };
-  cell.border = thinBorder();
 }
 
-function thinBorder(): Partial<ExcelJS.Borders> {
-  return {
-    top: { style: "thin", color: { argb: "FF111827" } },
-    left: { style: "thin", color: { argb: "FF111827" } },
-    bottom: { style: "thin", color: { argb: "FF111827" } },
-    right: { style: "thin", color: { argb: "FF111827" } },
-  };
+function extendMonthlyTitle(sheet: ExcelJS.Worksheet, headerRow: number) {
+  if (headerRow <= 1) return;
+  const titleRow = sheet.getRow(headerRow - 1);
+  const titles: ExcelJS.Cell[] = [];
+  titleRow.eachCell((cell) => {
+    if (cell.master.address === cell.address && cellText(cell).trim()) titles.push(cell);
+  });
+  if (titles.length !== 1) return;
+
+  const [title] = titles;
+  const header = sheet.getRow(headerRow);
+  const lastCol = header.cellCount;
+  if (lastCol <= Number(title.col)) return;
+  if (header.getCell(title.col).master.address === title.address) return;
+  for (let col = Number(title.col) + 1; col <= lastCol; col++) {
+    const cell = titleRow.getCell(col);
+    if (cell.isMerged && cell.master.address !== title.address) return;
+  }
+  if (title.isMerged) sheet.unMergeCells(title.address);
+  sheet.mergeCells(headerRow - 1, Number(title.col), headerRow - 1, lastCol);
 }
 
 function findHeader(headers: Map<string, number>, hints: string[], required = true): number {
@@ -723,6 +752,48 @@ function average(total: number, days: number): number {
   return days > 0 ? Math.round(total / days) : 0;
 }
 
+function isMonthlyCalendarDate(date: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date));
+}
+
+function workingDayWeight(date: number): number {
+  const weekday = new Date(date).getUTCDay();
+  if (weekday === 0) return 0;
+  return weekday === 6 ? 0.5 : 1;
+}
+
+function monthlyWorkingDays(firstDay: number, lastDay: number): number {
+  if (lastDay < firstDay) return 0;
+  const calendarDays = (lastDay - firstDay) / MILLISECONDS_PER_DAY + 1;
+  const fullWeeks = Math.floor(calendarDays / 7);
+  let workingDays = fullWeeks * 5.5;
+  for (let offset = fullWeeks * 7; offset < calendarDays; offset++) {
+    workingDays += workingDayWeight(firstDay + offset * MILLISECONDS_PER_DAY);
+  }
+  return workingDays;
+}
+
+function monthlyCallAverages(summary: MonthlySummary, workingDays: number) {
+  let eligibleDays = workingDays;
+  let planned = 0;
+  let unplanned = 0;
+  let total = 0;
+  for (const day of summary.dailyDetails.values()) {
+    if (!isMonthlyCalendarDate(day.date)) continue;
+    if (day.excludedFromCallAverages) {
+      eligibleDays -= workingDayWeight(Date.parse(day.date));
+    }
+    planned += day.planned;
+    unplanned += day.unplanned;
+    total += day.totalCalls;
+  }
+  return {
+    planned: average(planned, eligibleDays),
+    unplanned: average(unplanned, eligibleDays),
+    total: average(total, eligibleDays),
+  };
+}
+
 function percent(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0;
 }
@@ -736,6 +807,7 @@ function ensureMonthlyDayDetail(summary: MonthlySummary, date: string): MutableM
     planned: 0,
     unplanned: 0,
     totalCalls: 0,
+    excludedFromCallAverages: false,
     morningCalls: 0,
     morningFirstMinutes: null,
     morningLastMinutes: null,
@@ -887,9 +959,40 @@ function averageTime(minutes: number[]): string {
   return seconds % 60 ? time.replace(" ", `:${String(seconds % 60).padStart(2, "0")} `) : time;
 }
 
-function averageWorkingTime(minutes: number[]): string {
-  if (!minutes.length) return "";
-  const seconds = averageSeconds(minutes);
+function monthlyTimeAverages(summary: MonthlySummary) {
+  const cpTimes: number[] = [];
+  const morningTimes: number[] = [];
+  const eveningTimes: number[] = [];
+  for (const day of summary.dailyDetails.values()) {
+    const { cpMinutes, morningLastMinutes, eveningFirstMinutes, eveningLastMinutes } =
+      day.averageTimes;
+    if (cpMinutes !== null) cpTimes.push(cpMinutes);
+    if (!day.totalCalls) continue;
+
+    const hasMorning = cpMinutes !== null && morningLastMinutes !== null &&
+      morningLastMinutes >= cpMinutes;
+    const hasEvening = eveningFirstMinutes !== null && eveningLastMinutes !== null;
+    if (!hasMorning && !hasEvening) continue;
+
+    morningTimes.push(shiftMinutes(cpMinutes, null, morningLastMinutes));
+    eveningTimes.push(shiftMinutes(null, eveningFirstMinutes, eveningLastMinutes));
+  }
+
+  const cpAvgTime = averageTime(cpTimes);
+  if (!morningTimes.length) {
+    return { cpAvgTime, morningWorkingAvg: "", eveningWorkingAvg: "", totalWorkingAvg: "" };
+  }
+  const morningSeconds = averageSeconds(morningTimes);
+  const eveningSeconds = averageSeconds(eveningTimes);
+  return {
+    cpAvgTime,
+    morningWorkingAvg: formatWorkingTime(morningSeconds),
+    eveningWorkingAvg: formatWorkingTime(eveningSeconds),
+    totalWorkingAvg: formatWorkingTime(morningSeconds + eveningSeconds),
+  };
+}
+
+function formatWorkingTime(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const mins = Math.floor(seconds / 60) % 60;
   return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} min${seconds % 60 ? ` ${seconds % 60} sec` : ""}`;
@@ -941,7 +1044,7 @@ function minutesToTime(totalMinutes: number): string {
 
 function normalize(value: string): string {
   return String(value ?? "")
-    .replace(/[_\-]+/g, " ")
+    .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(/[()]/g, " ")
     .trim()

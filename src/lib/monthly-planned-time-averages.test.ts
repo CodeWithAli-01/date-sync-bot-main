@@ -53,7 +53,7 @@ test("CP average preserves exact seconds from the user's five monthly times", as
     ["09:52am", "09:32am", "09:05am", "09:23am", "10:00am"].map((time, i) => cp(i + 1, time)),
   );
   assert.equal(result.performanceRows[0].cpAvgTime, "9:34:24 AM");
-  assert.equal(row.getCell(9).value, "9:34:24 AM");
+  assert.equal(row.getCell(11).value, "9:34:24 AM");
 });
 
 test("text, Excel numeric and Excel Date times produce the same second-precise CP mean", async () => {
@@ -80,9 +80,9 @@ test("working averages retain endpoint seconds and round only the final mean", a
     call(2, "16:00:30", "Evening"),
     call(2, "18:00:20", "Evening"),
   ]);
-  assert.equal(row.getCell(10).value, "3 hours 59 min 55 sec");
-  assert.equal(row.getCell(11).value, "2 hours 0 min 10 sec");
-  assert.equal(row.getCell(12).value, "6 hours 0 min 5 sec");
+  assert.equal(row.getCell(12).value, "3 hours 59 min 55 sec");
+  assert.equal(row.getCell(13).value, "2 hours 0 min 10 sec");
+  assert.equal(row.getCell(14).value, "6 hours 0 min 5 sec");
 });
 
 test("CP averages keep one earliest CP per day; missing times never add midnight zeros", async () => {
@@ -107,7 +107,7 @@ test("noon and midnight parse correctly without mixing AM and PM", async () => {
   );
 });
 
-test("missing working endpoints excluded while valid zero-length shifts remain zero", async () => {
+test("working averages share the same dates and count a missing shift as zero", async () => {
   const { row } = await run([
     cp(1, "08:00:10"),
     call(1, "12:00:20"),
@@ -115,7 +115,7 @@ test("missing working endpoints excluded while valid zero-length shifts remain z
     call(3, "11:00:00"),
     call(4, "16:00:00", "Evening"),
   ]);
-  assert.equal(row.getCell(10).value, "4 hours 0 min 10 sec");
-  assert.equal(row.getCell(11).value, "0 hours 0 min");
   assert.equal(row.getCell(12).value, "2 hours 0 min 5 sec");
+  assert.equal(row.getCell(13).value, "0 hours 0 min");
+  assert.equal(row.getCell(14).value, "2 hours 0 min 5 sec");
 });

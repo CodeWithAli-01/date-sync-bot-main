@@ -1,7 +1,8 @@
-﻿WA GROUP EXPORTER - 11.6.0
+﻿WA GROUP EXPORTER - 11.6.1
 
 UPDATE
-Reload the existing unpacked extension at chrome://extensions, then refresh WhatsApp Web.
+Reload the existing unpacked extension at chrome://extensions, then click Sync groups.
+If automatic reconnection fails, refresh WhatsApp Web and try again.
 Updating the same installation preserves saved groups, dates and employee details.
 
 PHOTO EXPORTS (DEFAULT)

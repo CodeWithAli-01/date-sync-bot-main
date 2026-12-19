@@ -59,6 +59,35 @@ async function outputSelfies(blob: Blob, sheetName = "Team A") {
   );
 }
 
+test("Daily Report highlights zero selfies in gold and 1 through 12 in yellow", async () => {
+  const counts = [0, 1, 12, 13, 14];
+  const ids = ["3885", "4885", "5885", "6885", "7885"];
+  const expectedColors = ["FFFFC000", "FFFFFF00", "FFFFFF00", undefined, undefined];
+  const date = "2026-12-16";
+  const result = await processDailyReport(
+    await logs(ids.map((id) => call(id, date))),
+    await template(ids),
+    await Promise.all(
+      ids.map((id, index) => selfies(id, Array.from({ length: counts[index] }, () => image(date)))),
+    ),
+  );
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await result.blob.arrayBuffer());
+  const sheet = workbook.worksheets[0];
+  const columns = new Map<string, number>();
+  sheet.getRow(1).eachCell((cell, col) => columns.set(cell.text, col));
+  const color = (cell: ExcelJS.Cell) =>
+    cell.fill && "fgColor" in cell.fill ? cell.fill.fgColor?.argb : undefined;
+  for (const [index, count] of counts.entries()) {
+    const row = sheet.getRow(index + 2);
+    assert.equal(result.performanceRows[index].selfies, count);
+    const selfieCell = row.getCell(columns.get("Selfies")!);
+    assert.equal(color(selfieCell), expectedColors[index]);
+    assert.notEqual(color(row.getCell(columns.get("Total")!)), "FFFFFF00");
+    assert.ok(selfieCell.border.left?.style);
+  }
+});
+
 test("183 monthly images with no images on call-log day export zero, not 183", async () => {
   const result = await processDailyReport(
     await logs([call("3885", "2026-11-14")]),

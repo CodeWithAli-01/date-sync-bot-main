@@ -44,6 +44,7 @@ export interface DailyPerformanceRow {
   morningFirstCall: string;
   morningLastCall: string;
   eveningCalls: number;
+  redCalls: number;
   eveningHours: number;
   eveningMinutes: number;
   eveningFirstCall: string;
@@ -88,6 +89,7 @@ interface CallSummary {
   unplanned: number;
   morning: number;
   evening: number;
+  redCalls: number;
   total: number;
   cpTime: string;
   cpMinutes: number | null;
@@ -107,6 +109,7 @@ interface DailyColumns {
   unplannedCol: number;
   morningCol: number;
   eveningCol: number;
+  redCallsCol?: number;
   totalCol: number;
   cpCol: number;
   remarksCol?: number;
@@ -119,6 +122,7 @@ interface DailyColumns {
 
 interface CallLogColumns {
   headerRow: number;
+  callIdCol?: number;
   codeCol: number;
   nameCol: number;
   dateCol: number;
@@ -126,20 +130,28 @@ interface CallLogColumns {
   eventTypeCol: number;
   meetingTypeCol: number;
   shiftCol: number;
+  locationStatusCol?: number;
   teamCol?: number;
 }
 
-const SELFIE_WARNING_FILL = {
+const LOW_SELFIE_COUNT_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFFF00" },
 } satisfies ExcelJS.Fill;
 
-const SELFIE_ZERO_FILL = {
+const ZERO_SELFIE_COUNT_FILL = {
   type: "pattern",
   pattern: "solid",
-  fgColor: { argb: "FFFFBF00" },
+  fgColor: { argb: "FFFFC000" },
 } satisfies ExcelJS.Fill;
+
+const LEGACY_ZERO_SELFIE_COLOR = "FFFFBF00";
+const SELFIE_HIGHLIGHT_COLORS = [
+  LOW_SELFIE_COUNT_FILL.fgColor.argb,
+  ZERO_SELFIE_COUNT_FILL.fgColor.argb,
+  LEGACY_ZERO_SELFIE_COLOR,
+];
 
 const SELFIE_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: "thin", color: { argb: "FF000000" } },
@@ -164,13 +176,12 @@ type DailyTeamSource =
       kind: "sheet";
       teamName: string;
       sheetName: string;
+      sheetTitle: string;
     }
   | {
       kind: "column";
       teamName: string;
       sheetName: string;
-      headerRow: number;
-      teamCol: number;
     };
 
 interface DailySheetProcessResult {
@@ -219,6 +230,7 @@ const CALL_HEADER_HINTS: Record<string, string[]> = {
   eventType: ["event type"],
   meetingType: ["meeting type", "meetingtype"],
   shift: ["shift"],
+  locationStatus: ["location status", "locationstatus", "location state"],
   team: ["team name", "team id", "team"],
 };
 
@@ -305,8 +317,7 @@ export async function processBulkDailyReports(
       if (!sheet) throw new Error(`Team sheet not found: ${source.sheetName}`);
       const shouldProcessRow =
         source.kind === "column"
-          ? (row: ExcelJS.Row) =>
-              teamKey(cellText(row.getCell(source.teamCol))) === teamKey(source.teamName)
+          ? (teamName: string) => teamKey(teamName) === teamKey(source.teamName)
           : undefined;
       const result = processDailySheet(callLog, sheet, shouldProcessRow);
       performanceRows.push(
@@ -455,14 +466,14 @@ function buildDailySelfieWarnings(
 function processDailySheet(
   callLog: Awaited<ReturnType<typeof readCallLogs>>,
   sheet: ExcelJS.Worksheet,
-  shouldProcessRow: (row: ExcelJS.Row) => boolean = () => true,
+  shouldProcessRow: (teamName: string) => boolean = () => true,
 ): DailySheetProcessResult {
-  removeRemarksColumns(sheet);
   const columns = findTemplateColumns(sheet);
   if (!columns) throw new Error("Template columns were not found.");
   const withSelfieColumn =
     callLog.selfieFileCount > 0 ? ensureSelfieColumn(sheet, columns) : columns;
-  const outputColumns = ensureRemarksColumn(sheet, withSelfieColumn);
+  const withRedCallsColumn = ensureRedCallsColumn(sheet, withSelfieColumn);
+  const outputColumns = ensureRemarksColumn(sheet, withRedCallsColumn);
 
   const summariesByTeamCode = new Map(
     callLog.summaries.map((item) => [callSummaryKey(item.teamName, item.code), item]),
@@ -483,7 +494,10 @@ function processDailySheet(
 
   for (let rowNumber = columns.headerRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
     const row = sheet.getRow(rowNumber);
-    if (!shouldProcessRow(row)) continue;
+    const rowTeamName = outputColumns.teamCol
+      ? cellText(row.getCell(outputColumns.teamCol))
+      : sheet.name;
+    if (!shouldProcessRow(rowTeamName)) continue;
 
     const code = normalizeEmployeeCode(cellText(row.getCell(outputColumns.codeCol)));
     const name = cellText(row.getCell(outputColumns.nameCol));
@@ -491,9 +505,6 @@ function processDailySheet(
     totalEmployees++;
     sortOrder++;
 
-    const rowTeamName = outputColumns.teamCol
-      ? cellText(row.getCell(outputColumns.teamCol))
-      : sheet.name;
     const match = findDailySummaryForRow(code, rowTeamName, summariesByTeamCode, summariesByCode);
     if (!match) {
       writeUnmatchedDailyDefaults(row, outputColumns);
@@ -506,10 +517,10 @@ function processDailySheet(
         const selfieCell = row.getCell(outputColumns.selfieCol);
         if (unmatchedSelfies === null) {
           selfieCell.value = null;
-          applyIsolatedSelfieStyle(selfieCell, undefined);
+          styleSelfieCell(selfieCell);
         } else {
           selfieCell.value = formatSelfieText(unmatchedSelfies);
-          styleSelfieCell(selfieCell, unmatchedSelfies);
+          styleSelfieCell(selfieCell);
         }
       }
       performanceRows.push({
@@ -530,6 +541,7 @@ function processDailySheet(
         morningFirstCall: "",
         morningLastCall: "",
         eveningCalls: 0,
+        redCalls: 0,
         eveningHours: 0,
         eveningMinutes: 0,
         eveningFirstCall: "",
@@ -553,6 +565,7 @@ function processDailySheet(
     row.getCell(outputColumns.unplannedCol).value = match.unplanned || 0;
     row.getCell(outputColumns.morningCol).value = match.morning || 0;
     row.getCell(outputColumns.eveningCol).value = match.evening || 0;
+    row.getCell(outputColumns.redCallsCol!).value = match.redCalls || 0;
     row.getCell(outputColumns.totalCol).value = match.total || 0;
     row.getCell(outputColumns.cpCol).value = match.cpTime || null;
     if (outputColumns.remarksCol) {
@@ -565,7 +578,7 @@ function processDailySheet(
       const selfieCell = row.getCell(outputColumns.selfieCol);
       const selfieCount = match.selfies ?? 0;
       selfieCell.value = formatSelfieText(selfieCount);
-      styleSelfieCell(selfieCell, selfieCount);
+      styleSelfieCell(selfieCell);
     }
     const performanceSelfies =
       match.selfies ??
@@ -607,6 +620,7 @@ function processDailySheet(
       morningFirstCall: formatMinutes(match.morningFirstMinutes),
       morningLastCall: formatMinutes(match.morningLastMinutes),
       eveningCalls: match.evening,
+      redCalls: match.redCalls,
       eveningHours,
       eveningMinutes,
       eveningFirstCall: formatMinutes(match.eveningFirstMinutes),
@@ -625,6 +639,7 @@ function processDailySheet(
 
   applySelfieColumnStyles(sheet, outputColumns);
   applyRemarksColumnStyles(sheet, outputColumns);
+  applyDailyTableBorders(sheet, outputColumns.headerRow);
 
   return {
     totalEmployees,
@@ -636,14 +651,18 @@ function processDailySheet(
 }
 
 function findDailyTeamSources(workbook: ExcelJS.Workbook): DailyTeamSource[] {
-  const sheetSources = workbook.worksheets
-    .filter((sheet) => hasTemplateColumns(sheet))
-    .map((sheet) => ({
-      kind: "sheet" as const,
-      teamName: sheet.name.trim(),
+  const sheetSources: DailyTeamSource[] = [];
+  for (const sheet of workbook.worksheets) {
+    const columns = findTemplateColumns(sheet, false);
+    const teamName = sheet.name.trim();
+    if (!columns || !teamName) continue;
+    sheetSources.push({
+      kind: "sheet",
+      teamName,
       sheetName: sheet.name,
-    }))
-    .filter((source) => source.teamName);
+      sheetTitle: findSheetTitleValue(sheet, columns.headerRow),
+    });
+  }
 
   if (sheetSources.length > 1) return sheetSources;
 
@@ -661,8 +680,6 @@ function findDailyTeamSources(workbook: ExcelJS.Workbook): DailyTeamSource[] {
         kind: "column",
         teamName,
         sheetName: sheet.name,
-        headerRow: columns.headerRow,
-        teamCol: columns.teamCol,
       });
     }
 
@@ -679,8 +696,10 @@ function filterTeamSourcesByCallLogTeams(
   if (!callLogTeamNames.length) return teamSources;
 
   const callLogTeamKeys = new Set(callLogTeamNames.map(teamKey).filter(Boolean));
-  const matchingSources = teamSources.filter((source) =>
-    callLogTeamKeys.has(teamKey(source.teamName)),
+  const matchingSources = teamSources.filter(
+    (source) =>
+      callLogTeamKeys.has(teamKey(source.teamName)) ||
+      (source.kind === "sheet" && callLogTeamKeys.has(teamKey(source.sheetTitle))),
   );
   return matchingSources.length ? matchingSources : teamSources;
 }
@@ -762,7 +781,7 @@ function hasTemplateColumns(sheet: ExcelJS.Worksheet): boolean {
   return Boolean(findTemplateColumns(sheet, false));
 }
 
-async function readCallLog(file: File): Promise<{
+async function readCallLog(file: File, seenCallIds?: Set<string>): Promise<{
   summaries: CallSummary[];
   callRows: number;
   faceToFaceRows: number;
@@ -796,7 +815,7 @@ async function readCallLog(file: File): Promise<{
     if (!columns) continue;
     readableSheets++;
 
-    const result = readCallLogSheet(sheet, columns, byKey, teamNames);
+    const result = readCallLogSheet(sheet, columns, byKey, teamNames, seenCallIds);
     callRows += result.callRows;
     faceToFaceRows += result.faceToFaceRows;
     contactPointRows += result.contactPointRows;
@@ -831,6 +850,7 @@ function readCallLogSheet(
   columns: CallLogColumns,
   byKey: Map<string, CallSummary>,
   teamNames: Map<string, string>,
+  seenCallIds?: Set<string>,
 ): { callRows: number; faceToFaceRows: number; contactPointRows: number } {
   let callRows = 0;
   let faceToFaceRows = 0;
@@ -840,6 +860,11 @@ function readCallLogSheet(
     const row = sheet.getRow(rowNumber);
     const code = normalizeEmployeeCode(cellText(row.getCell(columns.codeCol)));
     if (!code) continue;
+    if (seenCallIds && columns.callIdCol) {
+      const callId = cellText(row.getCell(columns.callIdCol)).trim();
+      if (callId && seenCallIds.has(callId)) continue;
+      if (callId) seenCallIds.add(callId);
+    }
 
     const name = cellText(row.getCell(columns.nameCol)).trim();
     const meetingType = normalize(cellText(row.getCell(columns.meetingTypeCol)));
@@ -866,6 +891,7 @@ function readCallLogSheet(
         unplanned: 0,
         morning: 0,
         evening: 0,
+        redCalls: 0,
         total: 0,
         cpTime: "",
         cpMinutes: null,
@@ -903,6 +929,12 @@ function readCallLogSheet(
 
     if (meetingType && meetingType !== "face to face call") continue;
     faceToFaceRows++;
+    if (
+      columns.locationStatusCol &&
+      normalize(cellText(row.getCell(columns.locationStatusCol))) === "off"
+    ) {
+      summary.redCalls++;
+    }
     if (eventType === "planned") summary.planned++;
     if (eventType === "unplanned") summary.unplanned++;
     if (shift === "morning") {
@@ -938,11 +970,13 @@ function findCallLogColumns(sheet: ExcelJS.Worksheet): CallLogColumns | null {
     const eventTypeCol = findHeader(headers, CALL_HEADER_HINTS.eventType, false);
     const meetingTypeCol = findHeader(headers, CALL_HEADER_HINTS.meetingType, false);
     const shiftCol = findHeader(headers, CALL_HEADER_HINTS.shift, false);
+    const locationStatusCol = findHeader(headers, CALL_HEADER_HINTS.locationStatus, false);
     const teamCol = findHeader(headers, CALL_HEADER_HINTS.team, false);
 
     if (codeCol && nameCol && startTimeCol && eventTypeCol && meetingTypeCol && shiftCol) {
       return {
         headerRow: rowNumber,
+        callIdCol: headers.get("call id"),
         codeCol,
         nameCol,
         dateCol,
@@ -950,6 +984,7 @@ function findCallLogColumns(sheet: ExcelJS.Worksheet): CallLogColumns | null {
         eventTypeCol,
         meetingTypeCol,
         shiftCol,
+        locationStatusCol: locationStatusCol || undefined,
         teamCol: teamCol || undefined,
       };
     }
@@ -980,13 +1015,14 @@ async function readCallLogs(files: File | File[]): Promise<{
   if (!fileList.length) throw new Error("Please upload at least one call log Excel file.");
 
   const mergedByKey = new Map<string, CallSummary>();
+  const seenCallIds = fileList.length > 1 ? new Set<string>() : undefined;
   const teamNames = new Map<string, string>();
   let callRows = 0;
   let faceToFaceRows = 0;
   let contactPointRows = 0;
 
   for (const file of fileList) {
-    const callLog = await readCallLog(file);
+    const callLog = await readCallLog(file, seenCallIds);
     callRows += callLog.callRows;
     faceToFaceRows += callLog.faceToFaceRows;
     contactPointRows += callLog.contactPointRows;
@@ -1011,6 +1047,7 @@ async function readCallLogs(files: File | File[]): Promise<{
       existing.unplanned += summary.unplanned;
       existing.morning += summary.morning;
       existing.evening += summary.evening;
+      existing.redCalls += summary.redCalls;
       existing.total += summary.total;
       summary.remarks.forEach((remark) => existing.remarks.add(remark));
       existing.cpMinutes = minNullable(existing.cpMinutes, summary.cpMinutes);
@@ -1504,6 +1541,11 @@ function findTemplateColumns(sheet: ExcelJS.Worksheet, required = true): DailyCo
     const unplannedCol = findHeader(labels, TEMPLATE_HEADER_HINTS.unplanned, false);
     const morningCol = findHeader(labels, TEMPLATE_HEADER_HINTS.morning, false);
     const eveningCol = findHeader(labels, TEMPLATE_HEADER_HINTS.evening, false);
+    const redCallsCol = findHeader(
+      labels,
+      ["red calls", "red call", "off calls", "off call"],
+      false,
+    );
     const totalCol = findHeader(labels, TEMPLATE_HEADER_HINTS.total, false);
     const cpCol = findHeader(labels, TEMPLATE_HEADER_HINTS.cp, false);
     const remarksCol = findHeader(labels, TEMPLATE_HEADER_HINTS.remarks, false);
@@ -1530,6 +1572,7 @@ function findTemplateColumns(sheet: ExcelJS.Worksheet, required = true): DailyCo
         unplannedCol,
         morningCol,
         eveningCol,
+        redCallsCol: redCallsCol || undefined,
         totalCol,
         cpCol,
         remarksCol: remarksCol || undefined,
@@ -1651,6 +1694,34 @@ function firstWritableTitleCell(row: ExcelJS.Row, columnCount: number): ExcelJS.
   return row.getCell(1);
 }
 
+function ensureRedCallsColumn(sheet: ExcelJS.Worksheet, columns: DailyColumns): DailyColumns {
+  if (columns.redCallsCol) {
+    const headerCell = sheet.getRow(columns.headerRow).getCell(columns.redCallsCol);
+    headerCell.value = "Red Calls";
+    sheet.getColumn(columns.redCallsCol).width = Math.max(
+      sheet.getColumn(columns.redCallsCol).width ?? 0,
+      12,
+    );
+    headerCell.border = { ...(headerCell.border ?? {}), ...SELFIE_BORDER };
+    return columns;
+  }
+
+  const header = sheet.getRow(columns.headerRow);
+  const insertAt = columns.eveningCol + 1;
+  const titleValue = findSheetTitleValue(sheet, columns.headerRow);
+  sheet.spliceColumns(insertAt, 0, []);
+  const headerCell = header.getCell(insertAt);
+  const sourceHeader = header.getCell(columns.eveningCol);
+  headerCell.value = "Red Calls";
+  headerCell.style = cloneStyle(sourceHeader.style);
+  headerCell.border = { ...(headerCell.border ?? {}), ...SELFIE_BORDER };
+  sheet.getColumn(insertAt).width = Math.max(sheet.getColumn(insertAt).width ?? 0, 12);
+  header.commit();
+  repairSheetTitleAfterColumnInsert(sheet, columns.headerRow, titleValue);
+
+  return { ...shiftDailyColumnsAfterInsert(columns, insertAt), redCallsCol: insertAt };
+}
+
 function ensureRemarksColumn(sheet: ExcelJS.Worksheet, columns: DailyColumns): DailyColumns {
   if (columns.remarksCol) {
     sheet.getColumn(columns.remarksCol).width = Math.max(
@@ -1677,7 +1748,7 @@ function ensureRemarksColumn(sheet: ExcelJS.Worksheet, columns: DailyColumns): D
   header.commit();
   repairSheetTitleAfterColumnInsert(sheet, columns.headerRow, titleValue);
 
-  return shiftDailyColumnsAfterInsert({ ...columns, remarksCol: insertAt }, insertAt);
+  return { ...shiftDailyColumnsAfterInsert(columns, insertAt), remarksCol: insertAt };
 }
 
 function shiftDailyColumnsAfterInsert(columns: DailyColumns, insertAt: number): DailyColumns {
@@ -1690,6 +1761,7 @@ function shiftDailyColumnsAfterInsert(columns: DailyColumns, insertAt: number): 
     unplannedCol: shift(columns.unplannedCol)!,
     morningCol: shift(columns.morningCol)!,
     eveningCol: shift(columns.eveningCol)!,
+    redCallsCol: shift(columns.redCallsCol),
     totalCol: shift(columns.totalCol)!,
     cpCol: shift(columns.cpCol)!,
     selfieCol: shift(columns.selfieCol),
@@ -1697,7 +1769,7 @@ function shiftDailyColumnsAfterInsert(columns: DailyColumns, insertAt: number): 
     regionCol: shift(columns.regionCol),
     cityCol: shift(columns.cityCol),
     designationCol: shift(columns.designationCol),
-    remarksCol: insertAt,
+    remarksCol: shift(columns.remarksCol),
   };
 }
 
@@ -1761,8 +1833,9 @@ function writeUnmatchedDailyDefaults(row: ExcelJS.Row, columns: DailyColumns) {
     columns.unplannedCol,
     columns.morningCol,
     columns.eveningCol,
+    columns.redCallsCol,
     columns.totalCol,
-  ]) {
+  ].filter((col): col is number => Boolean(col))) {
     row.getCell(col).value = 0;
   }
 
@@ -1775,7 +1848,7 @@ function writeUnmatchedDailyDefaults(row: ExcelJS.Row, columns: DailyColumns) {
   if (columns.selfieCol) {
     const selfieCell = row.getCell(columns.selfieCol);
     selfieCell.value = null;
-    applyIsolatedSelfieStyle(selfieCell, undefined);
+    styleSelfieCell(selfieCell);
   }
   styleDailyCells(row, columns);
 }
@@ -1786,6 +1859,7 @@ function clearDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
     columns.unplannedCol,
     columns.morningCol,
     columns.eveningCol,
+    columns.redCallsCol,
     columns.totalCol,
     columns.cpCol,
     columns.remarksCol,
@@ -1794,7 +1868,7 @@ function clearDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
     const cell = row.getCell(col);
     cell.value = null;
     if (col === columns.selfieCol) {
-      applyIsolatedSelfieStyle(cell, undefined);
+      styleSelfieCell(cell);
     } else if (col === columns.remarksCol) {
       styleRemarksCell(cell);
     }
@@ -1807,6 +1881,7 @@ function styleDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
     columns.unplannedCol,
     columns.morningCol,
     columns.eveningCol,
+    columns.redCallsCol,
     columns.totalCol,
     columns.cpCol,
     columns.remarksCol,
@@ -1815,6 +1890,31 @@ function styleDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
     const cell = row.getCell(col);
     cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
   }
+
+  clearCellFillByColor(row.getCell(columns.totalCol), LOW_SELFIE_COUNT_FILL.fgColor.argb);
+}
+
+function applyDailyTableBorders(sheet: ExcelJS.Worksheet, headerRow: number) {
+  const tableColumns: number[] = [];
+  sheet.getRow(headerRow).eachCell((cell, col) => {
+    if (cellText(cell).trim()) tableColumns.push(col);
+  });
+  const firstCol = tableColumns[0];
+  const lastCol = tableColumns.at(-1);
+  if (!firstCol || !lastCol) return;
+
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber < headerRow) return;
+    let hasTableData = false;
+    row.eachCell((cell, col) => {
+      if (col >= firstCol && col <= lastCol && cellText(cell).trim()) hasTableData = true;
+    });
+    if (!hasTableData) return;
+    for (let col = firstCol; col <= lastCol; col++) {
+      const cell = row.getCell(col);
+      cell.style = { ...cell.style, border: { ...SELFIE_BORDER, ...cell.border } };
+    }
+  });
 }
 
 function applySelfieColumnStyles(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
@@ -1828,15 +1928,12 @@ function applySelfieColumnStyles(sheet: ExcelJS.Worksheet, columns: DailyColumns
   );
 
   for (let rowNumber = columns.headerRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
-    const row = sheet.getRow(rowNumber);
-    row.eachCell((cell, colNumber) => {
-      if (colNumber !== columns.selfieCol) clearKnownSelfieFill(cell);
-    });
-    const cell = row.getCell(columns.selfieCol);
-    const text = cellText(cell);
-    if (!text.trim()) continue;
-    const count = parseSelfieCountFromCell(text);
-    styleSelfieCell(cell, count);
+    const cell = sheet.getRow(rowNumber).getCell(columns.selfieCol);
+    if (cellText(cell).trim()) {
+      styleSelfieCell(cell);
+    } else {
+      clearCellFillByColor(cell, ...SELFIE_HIGHLIGHT_COLORS);
+    }
   }
 }
 
@@ -1866,17 +1963,21 @@ function parseSelfieCountFromCell(value: string): number {
   return match ? Number(match[1]) : 0;
 }
 
-function styleSelfieCell(cell: ExcelJS.Cell, count: number) {
-  if (count <= 0) {
-    applyIsolatedSelfieStyle(cell, SELFIE_ZERO_FILL);
-    return;
-  }
-  if (count <= 11) {
-    applyIsolatedSelfieStyle(cell, SELFIE_WARNING_FILL);
-    return;
-  }
-
-  applyIsolatedSelfieStyle(cell, undefined);
+function styleSelfieCell(cell: ExcelJS.Cell) {
+  const text = cellText(cell).trim();
+  const count = text ? parseSelfieCountFromCell(text) : undefined;
+  const fill = count === 0
+    ? ZERO_SELFIE_COUNT_FILL
+    : count !== undefined && count < 13
+      ? LOW_SELFIE_COUNT_FILL
+      : undefined;
+  clearCellFillByColor(cell, ...SELFIE_HIGHLIGHT_COLORS);
+  cell.style = {
+    ...cell.style,
+    alignment: { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" },
+    border: { ...(cell.border ?? {}), ...SELFIE_BORDER },
+    ...(fill ? { fill } : {}),
+  };
 }
 
 function styleRemarksCell(cell: ExcelJS.Cell) {
@@ -1884,33 +1985,14 @@ function styleRemarksCell(cell: ExcelJS.Cell) {
   cell.border = { ...(cell.border ?? {}), ...SELFIE_BORDER };
 }
 
-function applyIsolatedSelfieStyle(cell: ExcelJS.Cell, fill: ExcelJS.Fill | undefined) {
-  const {
-    fill: _sharedFill,
-    border: sharedBorder,
-    alignment: sharedAlignment,
-    ...rest
-  } = cell.style;
-  cell.style = {
-    ...rest,
-    alignment: { ...(sharedAlignment ?? {}), horizontal: "center", vertical: "middle" },
-    border: { ...(sharedBorder ?? {}), ...SELFIE_BORDER },
-    ...(fill ? { fill: cloneFill(fill) } : {}),
-  };
-}
-
 function cloneStyle(style: Partial<ExcelJS.Style>): Partial<ExcelJS.Style> {
   return JSON.parse(JSON.stringify(style ?? {})) as Partial<ExcelJS.Style>;
 }
 
-function cloneFill(fill: ExcelJS.Fill): ExcelJS.Fill {
-  return JSON.parse(JSON.stringify(fill)) as ExcelJS.Fill;
-}
-
-function clearKnownSelfieFill(cell: ExcelJS.Cell) {
+function clearCellFillByColor(cell: ExcelJS.Cell, ...colors: string[]) {
   const argb =
     cell.fill && "fgColor" in cell.fill ? cell.fill.fgColor?.argb?.toUpperCase() : undefined;
-  if (argb !== SELFIE_WARNING_FILL.fgColor.argb && argb !== SELFIE_ZERO_FILL.fgColor.argb) return;
+  if (!argb || !colors.includes(argb)) return;
 
   const { fill: _sharedFill, ...rest } = cell.style;
   cell.style = { ...rest };

@@ -51,12 +51,23 @@ type DetectedPdfRow = {
   items: { x: number; str: string }[];
 };
 
-function extractDateFromFilename(fileName: string): string | null {
-  const iso = fileName.match(/(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
+export function extractDateFromFilename(fileName: string): string | null {
+  const validDate = (date: string) => {
+    const parsed = new Date(date);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
+      ? date
+      : null;
+  };
+  const iso = fileName.match(/(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)/);
+  if (iso) return validDate(iso[1]);
+  const numeric = fileName.match(/(?<!\d)(\d{1,2})[ ._-]+(\d{1,2})[ ._-]+(\d{4})(?!\d)/);
+  if (numeric) {
+    const [, day, month, year] = numeric;
+    return validDate(`${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
+  }
 
   const named = fileName.match(
-    /\b(\d{1,2})\s*(?:-|_|\s)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:-|_|\s)?\s*(\d{4})\b/i,
+    /(?<!\d)(\d{1,2})\s*(?:-|_|\s)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:-|_|\s)?\s*(\d{4})(?!\d)/i,
   );
   if (!named) return null;
   const months: Record<string, string> = {
@@ -75,7 +86,7 @@ function extractDateFromFilename(fileName: string): string | null {
   };
   const day = named[1].padStart(2, "0");
   const month = months[named[2].slice(0, 3).toLowerCase()];
-  return month ? `${named[3]}-${month}-${day}` : null;
+  return month ? validDate(`${named[3]}-${month}-${day}`) : null;
 }
 
 function extractSelfieCount(text: string): number | null {
@@ -191,7 +202,7 @@ function extractTotalFromNumericColumns(text: string): number | null {
   return null;
 }
 
-function extractDailyCallMetrics(text: string): {
+function extractCallMetricTokens(text: string): {
   planned: number;
   unplanned: number;
   total: number;
@@ -212,6 +223,19 @@ function extractDailyCallMetrics(text: string): {
 
   const total = extractTotalFromNumericColumns(text) ?? 0;
   return { planned: 0, unplanned: 0, total };
+}
+
+export function extractDailyCallMetrics(
+  text: string,
+  items: { x: number; str: string }[],
+  totalX: number | null,
+  hasRedCalls: boolean,
+) {
+  const metrics = extractCallMetricTokens(text);
+  if (hasRedCalls && totalX !== null) {
+    return { ...metrics, total: extractTotalValue(text, items, totalX) };
+  }
+  return { ...metrics, total: metrics.total || extractTotalValue(text, items, totalX) };
 }
 
 function parseTimeToMinutes(
@@ -387,13 +411,16 @@ export async function parsePdf(file: File): Promise<PdfParseResult> {
   const totalX = totalHeaderXs.length
     ? totalHeaderXs.reduce((sum, x) => sum + x, 0) / totalHeaderXs.length
     : null;
+  const hasRedCalls = allLines.some((line) =>
+    /\bred\s*calls?\b/i.test(line.text) && /\btotal\b/i.test(line.text));
   const detectedRows = detectRowsFromLines(allLines);
   const rowsByCode = new Map<string, PdfRow>();
   const skippedRows = 0;
 
   for (const detected of detectedRows) {
-    const metrics = extractDailyCallMetrics(detected.text);
-    const total = metrics.total || extractTotalValue(detected.text, detected.items, totalX);
+    const { planned, unplanned, total } = extractDailyCallMetrics(
+      detected.text, detected.items, totalX, hasRedCalls,
+    );
     const cp = extractCpTime(detected.text);
     const count = extractSelfieCount(detected.text) ?? total;
     const selfieText = extractSelfieText(detected.text, count);
@@ -405,8 +432,8 @@ export async function parsePdf(file: File): Promise<PdfParseResult> {
       rowsByCode.set(key, {
         code: detected.code,
         name: existing.name || name,
-        planned: Math.max(existing.planned, metrics.planned),
-        unplanned: Math.max(existing.unplanned, metrics.unplanned),
+        planned: Math.max(existing.planned, planned),
+        unplanned: Math.max(existing.unplanned, unplanned),
         cpTime: existing.cpTime || cp.cpTime,
         cpMinutes: existing.cpMinutes ?? cp.cpMinutes,
         count: Math.max(existing.count, count),
@@ -419,8 +446,8 @@ export async function parsePdf(file: File): Promise<PdfParseResult> {
     rowsByCode.set(key, {
       code: detected.code,
       name,
-      planned: metrics.planned,
-      unplanned: metrics.unplanned,
+      planned,
+      unplanned,
       cpTime: cp.cpTime,
       cpMinutes: cp.cpMinutes,
       count,

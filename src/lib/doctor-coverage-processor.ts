@@ -152,7 +152,14 @@ export async function processDoctorCoverageReport(
 
 function fillCoverageSheet(sheet: ExcelJS.Worksheet, sourceRows: CoverageRow[]) {
   const sourceByCode = new Map(sourceRows.map((row) => [row.code, row]));
-  const sourceByName = new Map(sourceRows.map((row) => [personNameKey(row.name), row]));
+  const sourceByName = new Map<string, CoverageRow[]>();
+  for (const row of sourceRows) {
+    const name = personNameKey(row.name);
+    if (!name) continue;
+    const candidates = sourceByName.get(name) ?? [];
+    candidates.push(row);
+    sourceByName.set(name, candidates);
+  }
   const matchedKeys = new Set<string>();
   const columns = ensureTemplateColumns(sheet);
   const preview: { name: string; total: number }[] = [];
@@ -167,7 +174,10 @@ function fillCoverageSheet(sheet: ExcelJS.Worksheet, sourceRows: CoverageRow[]) 
     if (!code && !personNameKey(name)) continue;
     templateRows++;
 
-    const match = (code && sourceByCode.get(code)) || sourceByName.get(personNameKey(name));
+    const candidates = sourceByName.get(personNameKey(name));
+    const byName = candidates?.length === 1 ? candidates[0] : undefined;
+    const match = (code ? sourceByCode.get(code) : undefined) ??
+      (byName && (!code || !byName.code) ? byName : undefined);
     if (!match) {
       clearCoverageCells(row, columns);
       continue;
@@ -593,11 +603,16 @@ function numericCell(cell: ExcelJS.Cell): number {
 }
 
 function coverageText(cell: ExcelJS.Cell, targetDoctors: number, coveredDoctors: number): string {
+  const raw = cell.value;
+  const value = raw && typeof raw === "object" && "result" in raw ? raw.result : raw;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const percentage = cell.numFmt?.includes("%") || (value >= 0 && value <= 1)
+      ? value * 100
+      : value;
+    return `${Math.round(percentage * 100) / 100}%`;
+  }
   const text = cellText(cell).trim();
-  if (text) return text;
-  const value = cell.value;
-  if (typeof value === "number") return `${Math.round(value * 100)}%`;
-  return formatCoveragePercent(targetDoctors, coveredDoctors);
+  return text || formatCoveragePercent(targetDoctors, coveredDoctors);
 }
 
 function formatCoveragePercent(targetDoctors: number, coveredDoctors: number): string {

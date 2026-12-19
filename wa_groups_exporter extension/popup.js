@@ -5,9 +5,32 @@ let groups=[],selected=new Set(),profiles={},photoReview=null,migrated=false,ini
 let rangeAnchorId=null;
 const now=new Date();const fmt=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function status(msg,error=false){$('status').textContent=msg;$('status').classList.toggle('error',error);$('connection').textContent=error?'Needs attention':'WhatsApp connected'}
-async function tab(){const list=await chrome.tabs.query({url:'https://web.whatsapp.com/*'});return list[0]||null}
-async function call(message){const t=await tab();if(!t)throw Error('WhatsApp Web is not open. Open WhatsApp and sign in.');
-  try{return await chrome.tabs.sendMessage(t.id,message)}catch(e){throw Error('WhatsApp tab is not connected to this version of the extension. Remove older versions, reload WhatsApp Web, then Scan. '+e.message)}
+async function tab(){
+ const list=await chrome.tabs.query({url:'https://web.whatsapp.com/*'});
+ return list.find(t=>t.active)||list[0]||null;
+}
+const connections=new Map();
+async function connect(tabId){
+ const target={tabId,frameIds:[0]};
+ const ping=()=>chrome.tabs.sendMessage(tabId,{type:'PING'},{frameId:0});
+ try{await ping()}
+ catch(error){
+  if(!/Receiving end does not exist/i.test(error.message))throw error;
+  for(const script of chrome.runtime.getManifest().content_scripts){
+   await chrome.scripting.executeScript({target,files:script.js,world:script.world||'ISOLATED'});
+  }
+  await ping();
+ }
+}
+async function call(message){
+ const t=await tab();
+ if(!t)throw Error('WhatsApp Web is not open. Open WhatsApp and sign in.');
+ if(!connections.has(t.id)){
+  connections.set(t.id,connect(t.id).finally(()=>connections.delete(t.id)));
+ }
+ try{await connections.get(t.id)}
+ catch(error){throw Error('Could not connect to WhatsApp Web. Check that the extension has site access, then refresh WhatsApp Web and try again. '+error.message)}
+ return chrome.tabs.sendMessage(t.id,message,{frameId:0});
 }
 async function save(){if(!initialized)return;const data={groups,selectedIds:[...selected],profiles,photoReview,from:$('from').value,to:$('to').value,types:{image:$('image').checked,location:$('location').checked,text:$('text').checked},migrated};
  await chrome.storage.local.set({[KEY]:data})}

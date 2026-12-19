@@ -14,9 +14,10 @@ import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
 
-import { parsePdf, type PdfParseResult } from "@/lib/pdf-extractor";
+import { extractDateFromFilename, parsePdf, type PdfParseResult } from "@/lib/pdf-extractor";
 import { processExcel, type ProcessReport } from "@/lib/excel-processor";
 import { AvgPerDayReport } from "@/components/avg-per-day-report";
+import { DoctorVisitReport } from "@/components/doctor-visit-report";
 import { MonthlySelfieUpload } from "@/components/monthly-selfie-upload";
 import { HelpSupport } from "@/components/help-support";
 import { LifeBuoy } from "lucide-react";
@@ -61,6 +62,7 @@ interface PreviewCell {
   key: string;
   rowNumber: number;
   colNumber: number;
+  colSpan?: number;
   value: string;
   style: React.CSSProperties;
 }
@@ -75,6 +77,8 @@ type ActiveModule =
   | "monthly-report"
   | "daily-report"
   | "doctor-coverage"
+  | "doctor-frequency"
+  | "duplicate-doctor-visit"
   | "monthly-planned"
   | "custom-report"
   | "avg-per-day"
@@ -467,7 +471,7 @@ function HomePage() {
   };
 
   const sortedDates = useMemo(() => {
-    const ds = pdfFiles.map((f) => extractDateFromPdfName(f.name)).filter((x): x is string => !!x);
+    const ds = pdfFiles.map((f) => extractDateFromFilename(f.name)).filter((x): x is string => !!x);
     return [...new Set(ds)].sort();
   }, [pdfFiles]);
   const canProcess = Boolean(excelFile) && pdfFiles.length > 0 && !processing;
@@ -1747,6 +1751,22 @@ function HomePage() {
     );
   }
 
+  if (activeModule === "doctor-frequency" || activeModule === "duplicate-doctor-visit") {
+    const frequency = activeModule === "doctor-frequency";
+    return (
+      <AppShell activeModule={activeModule} user={authUser}
+        profilePhoto={profilePhoto} onNavigate={setActiveModule} onOpenHistory={openHistory}>
+        <ModulePageHeader icon={<BarChart3 className="h-5 w-5" />} label="Report tool"
+          title={frequency ? "Doctor Frequency" : "Duplicate Doctor Visit"}
+          description={frequency ? "Check monthly doctor visits and spacing." : "Find shared doctor visits by MIO employees."} />
+        <DoctorVisitReport key={activeModule} frequency={frequency}
+          buildPreview={async (blob) => (
+            <PreviewTable preview={await buildSheetPreview(blob, undefined, frequency)} readOnly />
+          )} />
+      </AppShell>
+    );
+  }
+
   if (activeModule === "doctor-coverage") {
     return (
       <AppShell
@@ -2027,7 +2047,7 @@ function HomePage() {
         <ModulePageHeader
           icon={<CalendarDays className="h-5 w-5" />}
           label="Report tool"
-          title="Monthly Planned Unplanned"
+          title="Monthly Planned Summary"
           description="Monthly call log summary by employee."
           actions={performanceActions}
         />
@@ -2296,8 +2316,8 @@ function HomePage() {
             <Card className="border-border bg-card p-5 shadow-[var(--shadow-soft)]">
               <div className="text-xs font-semibold text-primary">Columns added</div>
               <p className="mt-2 text-sm text-muted-foreground">
-                Total Planned, Planned Avg, Total Unplanned, Unplanned Avg, Total Calls, Total Calls
-                Avg, and CP Avg Time.
+                Total Planned, Planned Avg, Total Unplanned, Unplanned Avg, Total Morning Calls,
+                Total Evening Calls, Total Calls, Total Calls Avg, and CP Avg Time.
               </p>
             </Card>
           </aside>
@@ -2320,7 +2340,7 @@ function HomePage() {
       <AppShell activeModule={activeModule} user={authUser}
         profilePhoto={profilePhoto} onNavigate={setActiveModule} onOpenHistory={openHistory}>
         <ModulePageHeader icon={<BarChart3 className="h-5 w-5" />} label="Report tool"
-          title="Avg. Per Day" description="Match employee IDs from your sample with the Avg Report Excel." />
+          title="Avg Per Day" description="Match employee IDs from your sample with the Avg Report Excel." />
         <AvgPerDayReport
           buildPreview={async (blob) => <PreviewTable preview={await buildSheetPreview(blob)} readOnly />}
           onGenerated={async (result) => {
@@ -2372,7 +2392,7 @@ function HomePage() {
         <ModulePageHeader
           icon={<PieChart className="h-5 w-5" />}
           label="Report tool"
-          title="MREP Monthly Report"
+          title="EMPLOYES WISE REPORT"
           description="Match each employee from the sample file to the employee-wise report and WhatsApp selfie exports, then generate the KPI Excel output."
         />
 
@@ -2692,7 +2712,7 @@ function HomePage() {
               </div>
             ) : historyItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border bg-muted/20 p-6 text-sm text-muted-foreground">
-                No reports have been saved yet. Generated Monthly Report files will appear here.
+                No reports have been saved yet. Generated PDF Monthly Report files will appear here.
               </div>
             ) : (
               <div className="space-y-3">
@@ -2787,7 +2807,7 @@ function HomePage() {
       <ModulePageHeader
         icon={<FileSpreadsheet className="h-5 w-5" />}
         label="Report tool"
-        title="Monthly Report"
+        title="PDF Monthly Report"
         description="PDF to Excel report workbench."
         actions={performanceActions}
       />
@@ -2798,7 +2818,7 @@ function HomePage() {
           <div className="report-input-grid">
             <UploadCard
               step={1}
-              title="Monthly Report Sample"
+              title="PDF Monthly Report Sample"
               subtitle={excelFile ? "Sample file selected" : "Upload the monthly report sample"}
               icon={<FileSpreadsheet className="h-5 w-5" />}
               accept=".xlsx,.xls"
@@ -4085,7 +4105,7 @@ function buildMonthlyPerformanceReport(report: ProcessReport): PerformanceReport
     lowScore: row.callsPerDay + row.selfiesPerDay + row.plannedPercent,
   }));
   return {
-    title: "Monthly Report Performance",
+    title: "PDF Monthly Report Performance",
     description:
       "Top: 10 calls/day, 10 selfies/day, and 70% planned calls. CP time is not available from monthly PDF data.",
     fileName: report.fileName.replace(/\.xlsx$/i, "") + " - Performance.xlsx",
@@ -5087,32 +5107,6 @@ function formatBytes(size?: number): string {
 
 /* ---------- helpers (read employee list once) ---------- */
 
-function extractDateFromPdfName(fileName: string): string | null {
-  const iso = fileName.match(/(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-
-  const named = fileName.match(
-    /\b(\d{1,2})\s*(?:-|_|\s)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(?:-|_|\s)?\s*(\d{4})\b/i,
-  );
-  if (!named) return null;
-  const months: Record<string, string> = {
-    jan: "01",
-    feb: "02",
-    mar: "03",
-    apr: "04",
-    may: "05",
-    jun: "06",
-    jul: "07",
-    aug: "08",
-    sep: "09",
-    oct: "10",
-    nov: "11",
-    dec: "12",
-  };
-  const month = months[named[2].slice(0, 3).toLowerCase()];
-  return month ? `${named[3]}-${month}-${named[1].padStart(2, "0")}` : null;
-}
-
 async function readEmployees(excelFile: File): Promise<EmployeeInput[]> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
@@ -5170,26 +5164,45 @@ async function readEmployees(excelFile: File): Promise<EmployeeInput[]> {
   return [];
 }
 
-async function buildSheetPreview(blob: Blob, preferredSheetName?: string): Promise<SheetPreview> {
+async function buildSheetPreview(
+  blob: Blob,
+  preferredSheetName?: string,
+  doctorFrequency = false,
+): Promise<SheetPreview> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await blob.arrayBuffer());
   const ws = (preferredSheetName && wb.getWorksheet(preferredSheetName)) || wb.worksheets[0];
   const rowCount = Math.max(ws.rowCount || 0, 1);
   const colCount = Math.max(ws.actualColumnCount || ws.columnCount || 0, 1);
+  const mergedTitle = doctorFrequency && colCount > 1 &&
+    ws.getCell(1, colCount).master.address === "A1";
   const rows: PreviewCell[][] = [];
 
   for (let r = 1; r <= rowCount; r++) {
     const row = ws.getRow(r);
     const previewRow: PreviewCell[] = [];
-    for (let c = 1; c <= colCount; c++) {
+    const isTitleRow = r === 1 && mergedTitle;
+    const visibleColumns = isTitleRow ? 1 : colCount;
+    for (let c = 1; c <= visibleColumns; c++) {
       const cell = row.getCell(c);
+      const style = previewCellStyle(cell);
+      const fill = cell.fill;
+      if (isTitleRow && fill?.type === "gradient") {
+        const colors = fill.stops.map(({ color, position }) =>
+          color.argb ? `${argbToCss(color.argb)} ${position * 100}%` : "",
+        );
+        if (colors.every(Boolean)) style.backgroundImage = `linear-gradient(180deg, ${colors.join(", ")})`;
+      }
       previewRow.push({
         key: `${r}-${c}`,
         rowNumber: r,
         colNumber: c,
-        value: previewCellText(cell.value),
-        style: previewCellStyle(cell),
+        colSpan: isTitleRow ? colCount : undefined,
+        value: doctorFrequency && cell.value instanceof Date
+          ? `${cell.value.toISOString().slice(0, 10)}${cell.numFmt?.includes("Duplicate Visit") ? " Duplicate Visit" : ""}`
+          : previewCellText(cell.value),
+        style,
       });
     }
     rows.push(previewRow);
@@ -6109,7 +6122,7 @@ function PreviewTable({
         {preview.rows.map((row, rowIndex) => (
           <tr key={`row-${rowIndex}`}>
             {row.map((cell) => (
-              <td key={cell.key} className="min-w-24 p-0 align-middle" style={cell.style}>
+              <td key={cell.key} colSpan={cell.colSpan} className="min-w-24 p-0 align-middle" style={cell.style}>
                 {readOnly ? (
                   <div className="min-h-8 min-w-24 whitespace-nowrap px-2 py-1 text-inherit">
                     {cell.value}

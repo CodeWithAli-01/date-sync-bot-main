@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "WA Groups Excel - HD Photo Counting Fix",
   "short_name": "WA Excel 11.6",
-  "version": "11.6.0",
+  "version": "11.6.1",
   "description": "WhatsApp group XLSX exporter; strict message-ID identity; no timing-based grouping or selfie guessing.",
   "permissions": [
     "storage",
     "tabs",
-    "downloads"
+    "downloads",
+    "scripting"
   ],
   "host_permissions": [
     "https://web.whatsapp.com/*"

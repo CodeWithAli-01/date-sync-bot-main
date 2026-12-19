@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 
 import { processDailyReport } from "./daily-report-processor.ts";
+import { processMonthlyPlannedReport } from "./monthly-planned-processor.ts";
 
 async function makeCallLogWorkbook(rows: unknown[][], fileName: string) {
   const workbook = new ExcelJS.Workbook();
@@ -44,6 +45,24 @@ async function makeSelfieWorkbook(fileName: string) {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
 }
+
+test("Daily and Monthly Planned reports count an overlapping Call ID once", async () => {
+  const header = [
+    "Call ID", "Emp ID", "Employee Name", "Date", "Start Time", "Event Type", "Meeting Type", "Shift",
+  ];
+  const call = (id: number | null) => [
+    id, "123", "Ali", "2026-12-16", "08:00", "Planned", "Face to Face Call", "Morning",
+  ];
+  const logs = [
+    await makeCallLogWorkbook([header, call(1), call(null)], "live.xlsx"),
+    await makeCallLogWorkbook([header, call(1), call(2), call(null)], "regular.xlsx"),
+  ];
+  const sample = await makeTemplateWorkbook("sample.xlsx");
+  const daily = await processDailyReport(logs, sample);
+  const monthly = await processMonthlyPlannedReport(logs, sample);
+  assert.equal(daily.performanceRows[0].totalCalls, 4);
+  assert.equal(monthly.performanceRows[0].totalCalls, 4);
+});
 
 test("daily report rejects name-only selfie files without an employee ID", async () => {
   const callLogFile = await makeCallLogWorkbook(
