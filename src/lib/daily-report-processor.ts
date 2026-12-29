@@ -91,8 +91,8 @@ interface CallSummary {
   evening: number;
   redCalls: number;
   total: number;
-  cpTime: string;
   cpMinutes: number | null;
+  morningCpMinutes: number | null;
   morningFirstMinutes: number | null;
   morningLastMinutes: number | null;
   eveningFirstMinutes: number | null;
@@ -567,7 +567,8 @@ function processDailySheet(
     row.getCell(outputColumns.eveningCol).value = match.evening || 0;
     row.getCell(outputColumns.redCallsCol!).value = match.redCalls || 0;
     row.getCell(outputColumns.totalCol).value = match.total || 0;
-    row.getCell(outputColumns.cpCol).value = match.cpTime || null;
+    const cpTime = formatMinutes(match.cpMinutes);
+    row.getCell(outputColumns.cpCol).value = cpTime || null;
     if (outputColumns.remarksCol) {
       const remarksCell = row.getCell(outputColumns.remarksCol);
       remarksCell.value = formatRemarks(match.remarks);
@@ -586,7 +587,7 @@ function processDailySheet(
         ? parseSelfieCountFromCell(cellText(row.getCell(outputColumns.selfieCol)))
         : 0);
     const morningMinutes = dailyShiftMinutes(
-      match.cpMinutes,
+      match.morningCpMinutes,
       match.morningFirstMinutes,
       match.morningLastMinutes,
       match.morning,
@@ -629,7 +630,7 @@ function processDailySheet(
       totalWorkingMinutes,
       totalCalls: match.total,
       selfies: performanceSelfies,
-      cpTime: match.cpTime,
+      cpTime,
       remarks: formatRemarks(match.remarks),
       plannedPercent: percent(match.planned, match.total),
       topQualified: match.total >= 12 && morningHours >= 4 && eveningHours >= 3,
@@ -871,11 +872,9 @@ function readCallLogSheet(
     const eventType = normalize(cellText(row.getCell(columns.eventTypeCol)));
     const shift = normalize(cellText(row.getCell(columns.shiftCol)));
     const teamName = columns.teamCol ? cellText(row.getCell(columns.teamCol)).trim() : sheet.name;
-    const startTimeInfo = parseTimeInfo(
-      row.getCell(columns.startTimeCol).value,
-      cellText(row.getCell(columns.startTimeCol)),
-    );
-    const startTime = startTimeInfo.label;
+    const isContactPoint = isContactPointMeeting(meetingType);
+    const isEveningCp = isContactPoint && ["evening", "pm", "e", "eve", "even"].includes(shift);
+    const startMinutes = parseStartTime(row.getCell(columns.startTimeCol), isEveningCp);
 
     if (teamName) teamNames.set(teamKey(teamName), teamName);
 
@@ -893,8 +892,8 @@ function readCallLogSheet(
         evening: 0,
         redCalls: 0,
         total: 0,
-        cpTime: "",
         cpMinutes: null,
+        morningCpMinutes: null,
         morningFirstMinutes: null,
         morningLastMinutes: null,
         eveningFirstMinutes: null,
@@ -913,16 +912,11 @@ function readCallLogSheet(
       ? normalizeDateKey(row.getCell(columns.dateCol).value, cellText(row.getCell(columns.dateCol)))
       : "";
     if (dateKey) summary.dates.add(dateKey);
-    if (isContactPointMeeting(meetingType)) {
+    if (isContactPoint) {
       contactPointRows++;
-      if (startTimeInfo.minutes !== null) {
-        summary.cpMinutes =
-          summary.cpMinutes === null
-            ? startTimeInfo.minutes
-            : Math.min(summary.cpMinutes, startTimeInfo.minutes);
-        summary.cpTime = formatMinutes(summary.cpMinutes);
-      } else if (!summary.cpTime && startTime) {
-        summary.cpTime = startTime;
+      summary.cpMinutes = minNullable(summary.cpMinutes, startMinutes);
+      if (!isEveningCp) {
+        summary.morningCpMinutes = minNullable(summary.morningCpMinutes, startMinutes);
       }
       continue;
     }
@@ -939,11 +933,11 @@ function readCallLogSheet(
     if (eventType === "unplanned") summary.unplanned++;
     if (shift === "morning") {
       summary.morning++;
-      updateShiftWindow(summary, "morning", startTimeInfo.minutes);
+      updateShiftWindow(summary, "morning", startMinutes);
     }
     if (shift === "evening") {
       summary.evening++;
-      updateShiftWindow(summary, "evening", startTimeInfo.minutes);
+      updateShiftWindow(summary, "evening", startMinutes);
     }
     summary.total = summary.morning + summary.evening;
   }
@@ -1051,7 +1045,7 @@ async function readCallLogs(files: File | File[]): Promise<{
       existing.total += summary.total;
       summary.remarks.forEach((remark) => existing.remarks.add(remark));
       existing.cpMinutes = minNullable(existing.cpMinutes, summary.cpMinutes);
-      existing.cpTime = formatMinutes(existing.cpMinutes) || existing.cpTime || summary.cpTime;
+      existing.morningCpMinutes = minNullable(existing.morningCpMinutes, summary.morningCpMinutes);
       existing.morningFirstMinutes = minNullable(
         existing.morningFirstMinutes,
         summary.morningFirstMinutes,
@@ -1448,22 +1442,21 @@ function roundHours(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function parseTimeInfo(value: unknown, text: string): { label: string; minutes: number | null } {
+function parseStartTime(cell: ExcelJS.Cell, assumeEvening: boolean): number | null {
+  const value = cell.value;
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const minutes = value.getHours() * 60 + value.getMinutes();
-    return { label: formatMinutes(minutes), minutes };
+    // ExcelJS stores the spreadsheet's clock time in UTC.
+    return value.getUTCHours() * 60 + value.getUTCMinutes();
   }
 
   if (typeof value === "number" && Number.isFinite(value)) {
     const dayFraction = value >= 0 && value < 1 ? value : value % 1;
     if (dayFraction >= 0) {
-      const minutes = Math.round(dayFraction * 24 * 60);
-      return { label: formatMinutes(minutes), minutes };
+      return Math.round(dayFraction * 24 * 60);
     }
   }
 
-  const minutes = parseTimeToMinutes(text);
-  return { label: minutes === null ? "" : formatMinutes(minutes), minutes };
+  return parseTimeToMinutes(cellText(cell), assumeEvening);
 }
 
 function formatMinutes(value: number | null): string {
@@ -1476,10 +1469,10 @@ function formatMinutes(value: number | null): string {
   return `${hours}:${String(minutes).padStart(2, "0")} ${suffix}`;
 }
 
-function parseTimeToMinutes(value: string): number | null {
+function parseTimeToMinutes(value: string, assumeEvening = false): number | null {
   const text = String(value ?? "").trim();
   if (!text) return null;
-  const match = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  const match = text.match(/\b(\d{1,2})(?::(\d{2})(?::\d{2})?)?\s*(am|pm)?\b/i);
   if (!match) return null;
   let hours = Number(match[1]);
   const minutes = Number(match[2] ?? 0);
@@ -1487,6 +1480,7 @@ function parseTimeToMinutes(value: string): number | null {
   if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
   if (meridiem === "pm" && hours < 12) hours += 12;
   if (meridiem === "am" && hours === 12) hours = 0;
+  if (!meridiem && assumeEvening && hours > 0 && hours < 12) hours += 12;
   return hours * 60 + minutes;
 }
 

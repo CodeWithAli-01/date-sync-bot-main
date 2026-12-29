@@ -150,7 +150,7 @@ const MONTHLY_LOW_CALL_LIMIT = 5;
 const MONTHLY_LOW_WORKING_HOURS = 5;
 const MILLISECONDS_PER_DAY = 86_400_000;
 const NON_CALL_AVERAGE_ACTIVITY =
-  /\b(?:meetings?|lunch(?:es)?|launch(?:es)?|trainings?|travel(?:l?ing|s)?|travling|tours?|head\s+office\s+visits?)\b/;
+  /\b(?:meetings?|visits?|vist|lunch(?:es)?|dinners?|launch(?:es)?|trainings?|traning|travel(?:l?ing|s)?|travling|tours?)\b/;
 const MONTHLY_DATA_BORDER = { style: "thin", color: { argb: "FF000000" } } satisfies ExcelJS.Border;
 
 export async function processMonthlyPlannedReport(
@@ -308,7 +308,7 @@ function fillMonthlyPlannedSheet(
     row.getCell(columns.totalEveningCallsCol).value = match.eveningCalls;
     row.getCell(columns.totalCallsAvgCol).value = callAverages.total;
     const { cpAvgTime, morningWorkingAvg, eveningWorkingAvg, totalWorkingAvg } =
-      monthlyTimeAverages(match);
+      monthlyTimeAverages(match, callAverages.eligibleDays);
     row.getCell(columns.cpAvgTimeCol).value = cpAvgTime;
     row.getCell(columns.morningWorkingAvgCol).value = morningWorkingAvg;
     row.getCell(columns.eveningWorkingAvgCol).value = eveningWorkingAvg;
@@ -441,32 +441,29 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
         if (day && NON_CALL_AVERAGE_ACTIVITY.test(meetingType)) {
           day.excludedFromCallAverages = true;
         }
-        const preciseTime = preciseTimeToMinutes(row.getCell(columns.startTimeCol).value, cellText(row.getCell(columns.startTimeCol)));
+        const startTimeCell = row.getCell(columns.startTimeCol);
+        const preciseTime = preciseTimeToMinutes(
+          startTimeCell.value,
+          cellText(startTimeCell),
+          shift === "evening",
+        );
+        const startTime = Math.floor(preciseTime);
 
         if (isContactPoint) {
           contactPointRows++;
-          const cpTime = timeToMinutes(
-            row.getCell(columns.startTimeCol).value,
-            cellText(row.getCell(columns.startTimeCol)),
-          );
-          if (cpTime >= 0) {
-            summary.cpTimes.push(cpTime);
+          if (startTime >= 0) {
+            summary.cpTimes.push(startTime);
             if (day)
-              day.cpMinutes = day.cpMinutes === null ? cpTime : Math.min(day.cpMinutes, cpTime);
+              day.cpMinutes = minNullable(day.cpMinutes, startTime);
             if (day && preciseTime >= 0)
               day.averageTimes.cpMinutes = minNullable(day.averageTimes.cpMinutes, preciseTime);
           }
           continue;
         }
 
-        const callTime = timeToMinutes(
-          row.getCell(columns.startTimeCol).value,
-          cellText(row.getCell(columns.startTimeCol)),
-        );
-
         if (isFaceToFaceCall) faceToFaceRows++;
         if (!isFaceToFaceCall && day) {
-          day.activities.push(monthlyActivityText(meetingTypeText, callTime, shift || "No shift"));
+          day.activities.push(monthlyActivityText(meetingTypeText, startTime, shift || "No shift"));
         }
         if (!isFaceToFaceCall) continue;
         summary.totalCalls++;
@@ -484,16 +481,16 @@ async function readMonthlyCallLog(input: File | File[]): Promise<{
         if (day) {
           if (shift === "morning") {
             day.morningCalls++;
-            if (callTime >= 0) {
-              day.morningFirstMinutes = minNullable(day.morningFirstMinutes, callTime);
-              day.morningLastMinutes = maxNullable(day.morningLastMinutes, callTime);
+            if (startTime >= 0) {
+              day.morningFirstMinutes = minNullable(day.morningFirstMinutes, startTime);
+              day.morningLastMinutes = maxNullable(day.morningLastMinutes, startTime);
               if (preciseTime >= 0) day.averageTimes.morningLastMinutes = maxNullable(day.averageTimes.morningLastMinutes, preciseTime);
             }
           } else if (shift === "evening") {
             day.eveningCalls++;
-            if (callTime >= 0) {
-              day.eveningFirstMinutes = minNullable(day.eveningFirstMinutes, callTime);
-              day.eveningLastMinutes = maxNullable(day.eveningLastMinutes, callTime);
+            if (startTime >= 0) {
+              day.eveningFirstMinutes = minNullable(day.eveningFirstMinutes, startTime);
+              day.eveningLastMinutes = maxNullable(day.eveningLastMinutes, startTime);
               if (preciseTime >= 0) {
                 day.averageTimes.eveningFirstMinutes = minNullable(day.averageTimes.eveningFirstMinutes, preciseTime);
                 day.averageTimes.eveningLastMinutes = maxNullable(day.averageTimes.eveningLastMinutes, preciseTime);
@@ -788,6 +785,7 @@ function monthlyCallAverages(summary: MonthlySummary, workingDays: number) {
     total += day.totalCalls;
   }
   return {
+    eligibleDays,
     planned: average(planned, eligibleDays),
     unplanned: average(unplanned, eligibleDays),
     total: average(total, eligibleDays),
@@ -954,55 +952,50 @@ function maxNullable(a: number | null, b: number | null): number | null {
 
 function averageTime(minutes: number[]): string {
   if (!minutes.length) return "";
-  const seconds = averageSeconds(minutes);
-  const time = minutesToTime(Math.floor(seconds / 60));
-  return seconds % 60 ? time.replace(" ", `:${String(seconds % 60).padStart(2, "0")} `) : time;
+  const totalSeconds = minutes.reduce((sum, minute) => sum + Math.round(minute * 60), 0);
+  return minutesToTime(Math.floor(totalSeconds / (minutes.length * 60)));
 }
 
-function monthlyTimeAverages(summary: MonthlySummary) {
+function monthlyTimeAverages(summary: MonthlySummary, eligibleDays: number) {
   const cpTimes: number[] = [];
-  const morningTimes: number[] = [];
-  const eveningTimes: number[] = [];
+  let morningSeconds = 0;
+  let eveningSeconds = 0;
+  let hasWorkingTime = false;
   for (const day of summary.dailyDetails.values()) {
     const { cpMinutes, morningLastMinutes, eveningFirstMinutes, eveningLastMinutes } =
       day.averageTimes;
     if (cpMinutes !== null) cpTimes.push(cpMinutes);
-    if (!day.totalCalls) continue;
+    if (!day.totalCalls || !isMonthlyCalendarDate(day.date)) continue;
 
     const hasMorning = cpMinutes !== null && morningLastMinutes !== null &&
       morningLastMinutes >= cpMinutes;
     const hasEvening = eveningFirstMinutes !== null && eveningLastMinutes !== null;
     if (!hasMorning && !hasEvening) continue;
 
-    morningTimes.push(shiftMinutes(cpMinutes, null, morningLastMinutes));
-    eveningTimes.push(shiftMinutes(null, eveningFirstMinutes, eveningLastMinutes));
+    hasWorkingTime = true;
+    morningSeconds += Math.round(shiftMinutes(cpMinutes, null, morningLastMinutes) * 60);
+    eveningSeconds += Math.round(shiftMinutes(null, eveningFirstMinutes, eveningLastMinutes) * 60);
   }
 
   const cpAvgTime = averageTime(cpTimes);
-  if (!morningTimes.length) {
+  if (!hasWorkingTime || eligibleDays <= 0) {
     return { cpAvgTime, morningWorkingAvg: "", eveningWorkingAvg: "", totalWorkingAvg: "" };
   }
-  const morningSeconds = averageSeconds(morningTimes);
-  const eveningSeconds = averageSeconds(eveningTimes);
   return {
     cpAvgTime,
-    morningWorkingAvg: formatWorkingTime(morningSeconds),
-    eveningWorkingAvg: formatWorkingTime(eveningSeconds),
-    totalWorkingAvg: formatWorkingTime(morningSeconds + eveningSeconds),
+    morningWorkingAvg: formatWorkingTime(morningSeconds / eligibleDays),
+    eveningWorkingAvg: formatWorkingTime(eveningSeconds / eligibleDays),
+    totalWorkingAvg: formatWorkingTime((morningSeconds + eveningSeconds) / eligibleDays),
   };
 }
 
 function formatWorkingTime(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const mins = Math.floor(seconds / 60) % 60;
-  return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} min${seconds % 60 ? ` ${seconds % 60} sec` : ""}`;
+  return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} min`;
 }
 
-function averageSeconds(minutes: number[]): number {
-  return Math.round(minutes.reduce((sum, minute) => sum + Math.round(minute * 60), 0) / minutes.length);
-}
-
-function preciseTimeToMinutes(value: unknown, text: string): number {
+function preciseTimeToMinutes(value: unknown, text: string, assumeEvening: boolean): number {
   if (value instanceof Date) return value.getUTCHours() * 60 + value.getUTCMinutes() + value.getUTCSeconds() / 60;
   if (typeof value === "number" && Number.isFinite(value)) return (Math.round(((value % 1 + 1) % 1) * 86400) % 86400) / 60;
   const match = String(text ?? "").match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?\b/i);
@@ -1013,24 +1006,12 @@ function preciseTimeToMinutes(value: unknown, text: string): number {
   const suffix = match[4]?.toUpperCase();
   if (minute > 59 || second > 59 || (suffix ? hour < 1 || hour > 12 : hour > 23)) return -1;
   if (suffix) hour = hour % 12 + (suffix === "PM" ? 12 : 0);
+  else if (assumeEvening && hour > 0 && hour < 12) hour += 12;
   return hour * 60 + minute + second / 60;
 }
 
 function minutesToTimeOrBlank(totalMinutes: number | null): string {
   return totalMinutes === null ? "" : minutesToTime(totalMinutes);
-}
-
-function timeToMinutes(value: unknown, text: string): number {
-  if (value instanceof Date) return value.getUTCHours() * 60 + value.getUTCMinutes();
-  if (typeof value === "number" && Number.isFinite(value)) return Math.round(((value % 1 + 1) % 1) * 1440) % 1440;
-  const match = String(text ?? "").match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?\b/i);
-  if (!match) return -1;
-  let hour = Number(match[1]);
-  const minute = Number(match[2]);
-  const suffix = match[3]?.toUpperCase();
-  if (minute > 59 || (suffix ? hour < 1 || hour > 12 : hour > 23)) return -1;
-  if (suffix) hour = hour % 12 + (suffix === "PM" ? 12 : 0);
-  return hour * 60 + minute;
 }
 
 function minutesToTime(totalMinutes: number): string {

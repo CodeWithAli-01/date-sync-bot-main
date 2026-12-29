@@ -15,7 +15,7 @@ const header = [
 const cp = (day: number, time: unknown) => [
   "1031",
   "Ali",
-  `2026-11-${String(day).padStart(2, "0")}`,
+  `2026-06-${String(day).padStart(2, "0")}`,
   time,
   "Planned",
   "Contact Point",
@@ -24,7 +24,7 @@ const cp = (day: number, time: unknown) => [
 const call = (day: number, time: unknown, shift = "Morning") => [
   "1031",
   "Ali",
-  `2026-11-${String(day).padStart(2, "0")}`,
+  `2026-06-${String(day).padStart(2, "0")}`,
   time,
   "Planned",
   "Face-to-Face",
@@ -48,15 +48,15 @@ async function run(rows: unknown[][]) {
   return { result, row: output.worksheets[0].getRow(2) };
 }
 
-test("CP average preserves exact seconds from the user's five monthly times", async () => {
+test("CP average displays hours and minutes in the report and workbook", async () => {
   const { result, row } = await run(
     ["09:52am", "09:32am", "09:05am", "09:23am", "10:00am"].map((time, i) => cp(i + 1, time)),
   );
-  assert.equal(result.performanceRows[0].cpAvgTime, "9:34:24 AM");
-  assert.equal(row.getCell(11).value, "9:34:24 AM");
+  assert.equal(result.performanceRows[0].cpAvgTime, "9:34 AM");
+  assert.equal(row.getCell(11).value, "9:34 AM");
 });
 
-test("text, Excel numeric and Excel Date times produce the same second-precise CP mean", async () => {
+test("text, Excel numeric and Excel Date times produce the same CP average", async () => {
   const seconds = [9 * 3600 + 59, 9 * 3600 + 119];
   const representations: unknown[][] = [
     ["09:00:59 AM", "09:01:59 AM"],
@@ -65,11 +65,11 @@ test("text, Excel numeric and Excel Date times produce the same second-precise C
   ];
   for (const times of representations) {
     const { result } = await run(times.map((time, i) => cp(i + 1, time)));
-    assert.equal(result.performanceRows[0].cpAvgTime, "9:01:29 AM");
+    assert.equal(result.performanceRows[0].cpAvgTime, "9:01 AM");
   }
 });
 
-test("working averages retain endpoint seconds and round only the final mean", async () => {
+test("working averages drop seconds from the final durations", async () => {
   const { row } = await run([
     cp(1, "08:00:10"),
     call(1, "12:00:20"),
@@ -80,9 +80,27 @@ test("working averages retain endpoint seconds and round only the final mean", a
     call(2, "16:00:30", "Evening"),
     call(2, "18:00:20", "Evening"),
   ]);
-  assert.equal(row.getCell(12).value, "3 hours 59 min 55 sec");
-  assert.equal(row.getCell(13).value, "2 hours 0 min 10 sec");
-  assert.equal(row.getCell(14).value, "6 hours 0 min 5 sec");
+  assert.equal(row.getCell(12).value, "3 hours 59 min");
+  assert.equal(row.getCell(13).value, "2 hours 0 min");
+  assert.equal(row.getCell(14).value, "6 hours 0 min");
+});
+
+test("working averages resolve bare evening times and preserve explicit afternoon times", async () => {
+  const { row, result } = await run([
+    cp(1, "09:00"),
+    call(1, "13:15"),
+    call(1, "15:00", "Evening"),
+    call(1, "04:50:30", "Eve"),
+    cp(2, "09:00"),
+    call(2, "01:15 PM"),
+    call(2, "03:00 PM", "Evening"),
+    call(2, "16:49:30", "Evening"),
+  ]);
+
+  assert.equal(row.getCell(12).value, "4 hours 15 min");
+  assert.equal(row.getCell(13).value, "1 hour 50 min");
+  assert.equal(row.getCell(14).value, "6 hours 5 min");
+  assert.equal(result.performanceRows[0].dailyDetails[0].eveningLastCall, "4:50 PM");
 });
 
 test("CP averages keep one earliest CP per day; missing times never add midnight zeros", async () => {
@@ -103,11 +121,34 @@ test("noon and midnight parse correctly without mixing AM and PM", async () => {
   );
   assert.equal(
     (await run([cp(1, "12:00:10 AM"), cp(2, "12:00:20 AM")])).result.performanceRows[0].cpAvgTime,
-    "12:00:15 AM",
+    "12:00 AM",
   );
 });
 
-test("working averages share the same dates and count a missing shift as zero", async () => {
+test("Excel numeric, Date and text times agree in daily details and monthly averages near midnight", async () => {
+  const seconds = [9 * 3600 + 59, 13 * 3600 + 59, 18 * 3600 + 59, 86400 - 1];
+  const representations = [
+    ["09:00:59 AM", "01:00:59 PM", "06:00:59 PM", "11:59:59 PM"],
+    seconds.map((value) => value / 86400),
+    seconds.map((value) => new Date(Date.UTC(2026, 5, 1, 0, 0, value))),
+  ];
+  for (const [checkIn, morningLast, eveningFirst, eveningLast] of representations) {
+    const { result, row } = await run([
+      cp(1, checkIn),
+      call(1, morningLast),
+      call(1, eveningFirst, "Evening"),
+      call(1, eveningLast, "Evening"),
+    ]);
+    const [day] = result.performanceRows[0].dailyDetails;
+    assert.equal(day.cpTime, "9:00 AM");
+    assert.equal(day.eveningLastCall, "11:59 PM");
+    assert.equal(day.totalWorkingMinutes, 599);
+    assert.equal(row.getCell(11).value, "9:00 AM");
+    assert.equal(row.getCell(14).value, "9 hours 59 min");
+  }
+});
+
+test("working averages use the call-average denominator when shifts or times are missing", async () => {
   const { row } = await run([
     cp(1, "08:00:10"),
     call(1, "12:00:20"),
@@ -115,7 +156,42 @@ test("working averages share the same dates and count a missing shift as zero", 
     call(3, "11:00:00"),
     call(4, "16:00:00", "Evening"),
   ]);
-  assert.equal(row.getCell(12).value, "2 hours 0 min 5 sec");
+  assert.equal(row.getCell(12).value, "1 hour 0 min");
   assert.equal(row.getCell(13).value, "0 hours 0 min");
-  assert.equal(row.getCell(14).value, "2 hours 0 min 5 sec");
+  assert.equal(row.getCell(14).value, "1 hour 0 min");
+});
+
+test("working averages use the CP and call windows and the same calendar rules as call averages", async () => {
+  const activities = [
+    [9, "Traning"],
+    [10, "Dinner"],
+    [11, "Visit"],
+    [12, "Travling"],
+    [13, "Casual Leave"],
+    [15, "Sick Leave"],
+  ] as const;
+  const { row, result } = await run([
+    cp(5, "09:35 AM"),
+    call(5, "10:28 AM"),
+    call(5, "12:00 PM"),
+    call(5, "01:55 PM"),
+    call(5, "06:05 PM", "Evening"),
+    call(5, "09:00 PM", "Evening"),
+    ...activities.map(([day, meetingType]) => {
+      const activity = call(day, "10:00 AM");
+      activity[5] = meetingType;
+      return activity;
+    }),
+  ]);
+
+  const [friday] = result.performanceRows[0].dailyDetails;
+  assert.equal(friday.morningMinutes, 260);
+  assert.equal(friday.eveningMinutes, 175);
+  assert.equal(friday.totalWorkingMinutes, 435);
+
+  // June 5, 8, and 15 count as full days. Saturdays June 6 and 13 count as half days.
+  assert.equal(row.getCell(10).value, 1);
+  assert.equal(row.getCell(12).value, "1 hour 5 min");
+  assert.equal(row.getCell(13).value, "0 hours 43 min");
+  assert.equal(row.getCell(14).value, "1 hour 48 min");
 });
