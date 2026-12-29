@@ -59,7 +59,7 @@ async function outputSelfies(blob: Blob, sheetName = "Team A") {
   );
 }
 
-test("Daily Report highlights only Selfies using call and selfie thresholds and attendance remarks", async () => {
+test("Daily Report preserves template designations, unbolds metrics and keeps selfie highlights", async () => {
   const cases = [
     { calls: 1, count: 0, color: "FFFFC000" },
     { calls: 11, count: 4, color: "FFFFC000" },
@@ -75,13 +75,24 @@ test("Daily Report highlights only Selfies using call and selfie thresholds and 
   const date = "2026-12-16";
   const sample = new ExcelJS.Workbook();
   const sampleSheet = sample.addWorksheet("Team A");
+  const solid = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+  const roleColors = { HOS: "FFFFC000", ASM: "FFFFFF66", MIO: "FFDDEBF7" };
+  const roles = ["HOS", "ASM", "MIO"] as const;
   sampleSheet.mergeCells("A1:F1");
   sampleSheet.getCell("A1").value = "Team A";
   sampleSheet.getCell("A1").font = { bold: true };
-  sampleSheet.addRow(["Employee Code", "Name", "Planned", "Unplanned", "Mor", "Eve", "Total", "CP"]);
-  for (const id of ids) {
-    const row = sampleSheet.addRow([id, "Ali Hassan", 0, 0, 0, 0, 0, null]);
-    row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF66" } };
+  const headersRow = sampleSheet.addRow(["Employee Code", "Name", "Designation", "Planned", "Unplanned", "Mor", "Eve", "Total", "CP"]);
+  headersRow.getCell(4).font = { bold: true };
+  const section = sampleSheet.addRow(["Region group"]);
+  sampleSheet.mergeCells("A3:C3");
+  section.getCell(1).fill = solid("FFDAEEF3");
+  section.getCell(1).font = { bold: true };
+  for (const [index, id] of ids.entries()) {
+    const role = roles[index % roles.length];
+    const row = sampleSheet.addRow([id, "Ali Hassan", role, 0, 0, 0, 0, 0, null]);
+    row.fill = solid(roleColors[role]);
+    row.font = { bold: role !== "MIO", name: "Cambria", size: 11 };
+    row.getCell(4).font = { ...row.font, italic: true };
   }
   sampleSheet.getCell("A14").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF66" } };
 
@@ -112,17 +123,32 @@ test("Daily Report highlights only Selfies using call and selfie thresholds and 
   assert.equal(sheet.getCell(1, lastCol).border.right?.style, "thin");
   assert.equal(sheet.getCell("A1").value, "Team A");
   assert.equal(sheet.getCell("A1").font.bold, true);
+  assert.equal(sheet.getCell("D2").font.bold, true);
+  assert.equal(sheet.getCell("C3").master.address, "A3");
+  assert.equal(color(sheet.getCell("A3")), "FFDAEEF3");
+  assert.equal(sheet.getCell("A3").font.bold, true);
   assert.equal(sheet.getCell("A14").border?.top, undefined);
   for (const [index, { calls, count, color: selfieColor }] of cases.entries()) {
-    const row = sheet.getRow(index + 3);
+    const row = sheet.getRow(index + 4);
+    const role = roles[index % roles.length];
     assert.equal(result.performanceRows[index].totalCalls, calls);
     assert.equal(result.performanceRows[index].selfies, count);
     for (const [header, col] of columns) {
       const cell = row.getCell(col);
-      assert.equal(color(cell), header === "Selfies" ? selfieColor : "FFFFFFFF", header);
+      if (col <= 3) {
+        assert.equal(color(cell), roleColors[role], header);
+        assert.equal(Boolean(cell.font.bold), role !== "MIO", header);
+      } else {
+        assert.equal(color(cell), header === "Selfies" ? selfieColor : "FFFFFFFF", header);
+        if (header !== "Selfies" && header !== "Remarks") assert.equal(Boolean(cell.font?.bold), false, header);
+      }
       assert.equal(cell.border.left?.style, "thin", header);
       assert.equal(cell.border.bottom?.style, "thin", header);
     }
+    const planned = row.getCell(columns.get("Planned")!);
+    assert.equal(planned.font.name, "Cambria");
+    assert.equal(planned.font.size, 11);
+    assert.equal(planned.font.italic, true);
   }
 });
 

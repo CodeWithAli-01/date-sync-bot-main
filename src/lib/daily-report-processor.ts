@@ -1861,6 +1861,15 @@ function formatDailyTable(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
 
   if (headerRow > 1) mergeDailyTitle(sheet, firstCol, lastCol);
 
+  const metricColumns = new Set([
+    columns.plannedCol,
+    columns.unplannedCol,
+    columns.morningCol,
+    columns.eveningCol,
+    columns.redCallsCol,
+    columns.totalCol,
+    columns.cpCol,
+  ]);
   let lastRow = headerRow;
   sheet.eachRow((row, rowNumber) => {
     if (rowNumber > headerRow && normalizeEmployeeCode(cellText(row.getCell(columns.codeCol)))) {
@@ -1870,12 +1879,19 @@ function formatDailyTable(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
 
   for (let rowNumber = headerRow; rowNumber <= lastRow; rowNumber++) {
     const row = sheet.getRow(rowNumber);
+    const isBody = rowNumber > headerRow;
+    const isEmployee =
+      isBody && Boolean(normalizeEmployeeCode(cellText(row.getCell(columns.codeCol))));
     for (let col = firstCol; col <= lastCol; col++) {
       const cell = row.getCell(col);
+      const isMetric = isEmployee && metricColumns.has(col);
+      const useWhiteFill =
+        isMetric || (isEmployee && col === remarksCol) || (isBody && col === selfieCol);
       cell.style = {
         ...cell.style,
         border: { ...cell.border, ...SELFIE_BORDER },
-        ...(rowNumber > headerRow ? { fill: WHITE_FILL } : {}),
+        ...(useWhiteFill ? { fill: WHITE_FILL } : {}),
+        ...(isMetric && cell.font?.bold ? { font: { ...cell.font, bold: false } } : {}),
       };
     }
     if (rowNumber === headerRow || !selfieCol) continue;
