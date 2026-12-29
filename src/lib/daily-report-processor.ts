@@ -134,24 +134,23 @@ interface CallLogColumns {
   teamCol?: number;
 }
 
-const LOW_SELFIE_COUNT_FILL = {
+const LOW_CALL_COUNT_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFFF00" },
 } satisfies ExcelJS.Fill;
 
-const ZERO_SELFIE_COUNT_FILL = {
+const LOW_SELFIE_COUNT_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFC000" },
 } satisfies ExcelJS.Fill;
 
-const LEGACY_ZERO_SELFIE_COLOR = "FFFFBF00";
-const SELFIE_HIGHLIGHT_COLORS = [
-  LOW_SELFIE_COUNT_FILL.fgColor.argb,
-  ZERO_SELFIE_COUNT_FILL.fgColor.argb,
-  LEGACY_ZERO_SELFIE_COLOR,
-];
+const WHITE_FILL = {
+  type: "pattern",
+  pattern: "solid",
+  fgColor: { argb: "FFFFFFFF" },
+} satisfies ExcelJS.Fill;
 
 const SELFIE_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: "thin", color: { argb: "FF000000" } },
@@ -471,7 +470,7 @@ function processDailySheet(
   const columns = findTemplateColumns(sheet);
   if (!columns) throw new Error("Template columns were not found.");
   const withSelfieColumn =
-    callLog.selfieFileCount > 0 ? ensureSelfieColumn(sheet, columns) : columns;
+    columns.selfieCol || callLog.selfieFileCount > 0 ? ensureSelfieColumn(sheet, columns) : columns;
   const withRedCallsColumn = ensureRedCallsColumn(sheet, withSelfieColumn);
   const outputColumns = ensureRemarksColumn(sheet, withRedCallsColumn);
 
@@ -514,14 +513,8 @@ function processDailySheet(
         reportDates,
       );
       if (outputColumns.selfieCol) {
-        const selfieCell = row.getCell(outputColumns.selfieCol);
-        if (unmatchedSelfies === null) {
-          selfieCell.value = null;
-          styleSelfieCell(selfieCell);
-        } else {
-          selfieCell.value = formatSelfieText(unmatchedSelfies);
-          styleSelfieCell(selfieCell);
-        }
+        row.getCell(outputColumns.selfieCol).value =
+          unmatchedSelfies === null ? null : formatSelfieText(unmatchedSelfies);
       }
       performanceRows.push({
         teamName: rowTeamName || sheet.name,
@@ -572,14 +565,12 @@ function processDailySheet(
     if (outputColumns.remarksCol) {
       const remarksCell = row.getCell(outputColumns.remarksCol);
       remarksCell.value = formatRemarks(match.remarks);
-      styleRemarksCell(remarksCell);
     }
     styleDailyCells(row, outputColumns);
     if (outputColumns.selfieCol) {
       const selfieCell = row.getCell(outputColumns.selfieCol);
       const selfieCount = match.selfies ?? 0;
       selfieCell.value = formatSelfieText(selfieCount);
-      styleSelfieCell(selfieCell);
     }
     const performanceSelfies =
       match.selfies ??
@@ -638,9 +629,7 @@ function processDailySheet(
     });
   }
 
-  applySelfieColumnStyles(sheet, outputColumns);
-  applyRemarksColumnStyles(sheet, outputColumns);
-  applyDailyTableBorders(sheet, outputColumns.headerRow);
+  formatDailyTable(sheet, outputColumns);
 
   return {
     totalEmployees,
@@ -1835,38 +1824,9 @@ function writeUnmatchedDailyDefaults(row: ExcelJS.Row, columns: DailyColumns) {
 
   row.getCell(columns.cpCol).value = null;
   if (columns.remarksCol) {
-    const remarksCell = row.getCell(columns.remarksCol);
-    remarksCell.value = null;
-    styleRemarksCell(remarksCell);
-  }
-  if (columns.selfieCol) {
-    const selfieCell = row.getCell(columns.selfieCol);
-    selfieCell.value = null;
-    styleSelfieCell(selfieCell);
+    row.getCell(columns.remarksCol).value = null;
   }
   styleDailyCells(row, columns);
-}
-
-function clearDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
-  for (const col of [
-    columns.plannedCol,
-    columns.unplannedCol,
-    columns.morningCol,
-    columns.eveningCol,
-    columns.redCallsCol,
-    columns.totalCol,
-    columns.cpCol,
-    columns.remarksCol,
-    columns.selfieCol,
-  ].filter((col): col is number => Boolean(col))) {
-    const cell = row.getCell(col);
-    cell.value = null;
-    if (col === columns.selfieCol) {
-      styleSelfieCell(cell);
-    } else if (col === columns.remarksCol) {
-      styleRemarksCell(cell);
-    }
-  }
 }
 
 function styleDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
@@ -1882,13 +1842,15 @@ function styleDailyCells(row: ExcelJS.Row, columns: DailyColumns) {
     columns.selfieCol,
   ].filter((col): col is number => Boolean(col))) {
     const cell = row.getCell(col);
-    cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
+    cell.style = {
+      ...cell.style,
+      alignment: { ...cell.alignment, horizontal: "center", vertical: "middle" },
+    };
   }
-
-  clearCellFillByColor(row.getCell(columns.totalCol), LOW_SELFIE_COUNT_FILL.fgColor.argb);
 }
 
-function applyDailyTableBorders(sheet: ExcelJS.Worksheet, headerRow: number) {
+function formatDailyTable(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
+  const { headerRow, selfieCol, remarksCol } = columns;
   const tableColumns: number[] = [];
   sheet.getRow(headerRow).eachCell((cell, col) => {
     if (cellText(cell).trim()) tableColumns.push(col);
@@ -1897,52 +1859,73 @@ function applyDailyTableBorders(sheet: ExcelJS.Worksheet, headerRow: number) {
   const lastCol = tableColumns.at(-1);
   if (!firstCol || !lastCol) return;
 
+  if (headerRow > 1) mergeDailyTitle(sheet, firstCol, lastCol);
+
+  let lastRow = headerRow;
   sheet.eachRow((row, rowNumber) => {
-    if (rowNumber < headerRow) return;
-    let hasTableData = false;
-    row.eachCell((cell, col) => {
-      if (col >= firstCol && col <= lastCol && cellText(cell).trim()) hasTableData = true;
-    });
-    if (!hasTableData) return;
-    for (let col = firstCol; col <= lastCol; col++) {
-      const cell = row.getCell(col);
-      cell.style = { ...cell.style, border: { ...SELFIE_BORDER, ...cell.border } };
+    if (rowNumber > headerRow && normalizeEmployeeCode(cellText(row.getCell(columns.codeCol)))) {
+      lastRow = rowNumber;
     }
   });
-}
 
-function applySelfieColumnStyles(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
-  if (!columns.selfieCol) return;
+  for (let rowNumber = headerRow; rowNumber <= lastRow; rowNumber++) {
+    const row = sheet.getRow(rowNumber);
+    for (let col = firstCol; col <= lastCol; col++) {
+      const cell = row.getCell(col);
+      cell.style = {
+        ...cell.style,
+        border: { ...cell.border, ...SELFIE_BORDER },
+        ...(rowNumber > headerRow ? { fill: WHITE_FILL } : {}),
+      };
+    }
+    if (rowNumber === headerRow || !selfieCol) continue;
 
-  const headerCell = sheet.getRow(columns.headerRow).getCell(columns.selfieCol);
-  headerCell.border = { ...(headerCell.border ?? {}), ...SELFIE_BORDER };
-  sheet.getColumn(columns.selfieCol).width = Math.max(
-    sheet.getColumn(columns.selfieCol).width ?? 0,
-    24,
-  );
-
-  for (let rowNumber = columns.headerRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
-    const cell = sheet.getRow(rowNumber).getCell(columns.selfieCol);
-    if (cellText(cell).trim()) {
-      styleSelfieCell(cell);
-    } else {
-      clearCellFillByColor(cell, ...SELFIE_HIGHLIGHT_COLORS);
+    const selfieCell = row.getCell(selfieCol);
+    const selfieText = cellText(selfieCell).trim();
+    const remarks = remarksCol ? normalizeRemarkText(cellText(row.getCell(remarksCol))) : "";
+    if (
+      !selfieText ||
+      /\b(?:training|meetings?|leave|tour|travell?ing|product launch)\b/.test(remarks)
+    ) {
+      continue;
+    }
+    const totalCalls = row.getCell(columns.totalCol).value;
+    if (parseSelfieCountFromCell(selfieText) < 5) {
+      selfieCell.fill = LOW_SELFIE_COUNT_FILL;
+    } else if (typeof totalCalls === "number" && totalCalls < 12) {
+      selfieCell.fill = LOW_CALL_COUNT_FILL;
     }
   }
 }
 
-function applyRemarksColumnStyles(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
-  if (!columns.remarksCol) return;
+function mergeDailyTitle(sheet: ExcelJS.Worksheet, firstCol: number, lastCol: number) {
+  const row = sheet.getRow(1);
+  let titleCol = 1;
+  while (titleCol < row.cellCount && !cellText(row.getCell(titleCol)).trim()) titleCol++;
+  const title = row.getCell(titleCol).master;
+  const titleValue = title.value;
+  const titleStyle = title.style;
 
-  const headerCell = sheet.getRow(columns.headerRow).getCell(columns.remarksCol);
-  headerCell.border = { ...(headerCell.border ?? {}), ...SELFIE_BORDER };
-  sheet.getColumn(columns.remarksCol).width = Math.max(
-    sheet.getColumn(columns.remarksCol).width ?? 0,
-    20,
-  );
-
-  for (let rowNumber = columns.headerRow + 1; rowNumber <= sheet.rowCount; rowNumber++) {
-    styleRemarksCell(sheet.getRow(rowNumber).getCell(columns.remarksCol));
+  sheet.unMergeCells(1, 1, 1, Math.max(row.cellCount, lastCol));
+  const firstCell = row.getCell(firstCol);
+  if (titleCol < firstCol) title.value = null;
+  firstCell.value = titleValue;
+  firstCell.style = {
+    ...titleStyle,
+    alignment: { ...titleStyle.alignment, horizontal: "center", vertical: "middle" },
+  };
+  sheet.mergeCells(1, firstCol, 1, lastCol);
+  for (let col = firstCol; col <= lastCol; col++) {
+    const cell = row.getCell(col);
+    cell.style = {
+      ...cell.style,
+      border: {
+        top: SELFIE_BORDER.top,
+        bottom: SELFIE_BORDER.bottom,
+        ...(col === firstCol ? { left: SELFIE_BORDER.left } : {}),
+        ...(col === lastCol ? { right: SELFIE_BORDER.right } : {}),
+      },
+    };
   }
 }
 
@@ -1957,39 +1940,8 @@ function parseSelfieCountFromCell(value: string): number {
   return match ? Number(match[1]) : 0;
 }
 
-function styleSelfieCell(cell: ExcelJS.Cell) {
-  const text = cellText(cell).trim();
-  const count = text ? parseSelfieCountFromCell(text) : undefined;
-  const fill = count === 0
-    ? ZERO_SELFIE_COUNT_FILL
-    : count !== undefined && count < 13
-      ? LOW_SELFIE_COUNT_FILL
-      : undefined;
-  clearCellFillByColor(cell, ...SELFIE_HIGHLIGHT_COLORS);
-  cell.style = {
-    ...cell.style,
-    alignment: { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" },
-    border: { ...(cell.border ?? {}), ...SELFIE_BORDER },
-    ...(fill ? { fill } : {}),
-  };
-}
-
-function styleRemarksCell(cell: ExcelJS.Cell) {
-  cell.alignment = { ...(cell.alignment ?? {}), horizontal: "center", vertical: "middle" };
-  cell.border = { ...(cell.border ?? {}), ...SELFIE_BORDER };
-}
-
 function cloneStyle(style: Partial<ExcelJS.Style>): Partial<ExcelJS.Style> {
   return JSON.parse(JSON.stringify(style ?? {})) as Partial<ExcelJS.Style>;
-}
-
-function clearCellFillByColor(cell: ExcelJS.Cell, ...colors: string[]) {
-  const argb =
-    cell.fill && "fgColor" in cell.fill ? cell.fill.fgColor?.argb?.toUpperCase() : undefined;
-  if (!argb || !colors.includes(argb)) return;
-
-  const { fill: _sharedFill, ...rest } = cell.style;
-  cell.style = { ...rest };
 }
 
 function cellText(cell: ExcelJS.Cell): string {

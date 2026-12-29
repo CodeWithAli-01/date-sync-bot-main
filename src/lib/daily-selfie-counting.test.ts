@@ -59,32 +59,70 @@ async function outputSelfies(blob: Blob, sheetName = "Team A") {
   );
 }
 
-test("Daily Report highlights zero selfies in gold and 1 through 12 in yellow", async () => {
-  const counts = [0, 1, 12, 13, 14];
-  const ids = ["3885", "4885", "5885", "6885", "7885"];
-  const expectedColors = ["FFFFC000", "FFFFFF00", "FFFFFF00", undefined, undefined];
+test("Daily Report highlights only Selfies using call and selfie thresholds and attendance remarks", async () => {
+  const cases = [
+    { calls: 1, count: 0, color: "FFFFC000" },
+    { calls: 11, count: 4, color: "FFFFC000" },
+    { calls: 12, count: 4, color: "FFFFC000" },
+    { calls: 11, count: 5, color: "FFFFFF00" },
+    { calls: 11, count: 13, color: "FFFFFF00" },
+    { calls: 12, count: 5, color: "FFFFFFFF" },
+    { calls: 0, count: 0, remark: "SICK LEAVE", color: "FFFFFFFF" },
+    { calls: 1, count: 5, remark: "Team Meeting", color: "FFFFFFFF" },
+    { calls: 0, count: 4, remark: "Training", color: "FFFFFFFF" },
+  ];
+  const ids = cases.map((_, index) => String(3885 + index));
   const date = "2026-12-16";
+  const sample = new ExcelJS.Workbook();
+  const sampleSheet = sample.addWorksheet("Team A");
+  sampleSheet.mergeCells("A1:F1");
+  sampleSheet.getCell("A1").value = "Team A";
+  sampleSheet.getCell("A1").font = { bold: true };
+  sampleSheet.addRow(["Employee Code", "Name", "Planned", "Unplanned", "Mor", "Eve", "Total", "CP"]);
+  for (const id of ids) {
+    const row = sampleSheet.addRow([id, "Ali Hassan", 0, 0, 0, 0, 0, null]);
+    row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF66" } };
+  }
+  sampleSheet.getCell("A14").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF66" } };
+
   const result = await processDailyReport(
-    await logs(ids.map((id) => call(id, date))),
-    await template(ids),
+    await logs(cases.flatMap(({ calls, remark }, index) => {
+      const rows = Array.from({ length: calls }, () => call(ids[index], date));
+      if (remark) {
+        const activity = call(ids[index], date);
+        activity[5] = remark;
+        rows.push(activity);
+      }
+      return rows;
+    })),
+    new File([await sample.xlsx.writeBuffer()], "sample.xlsx"),
     await Promise.all(
-      ids.map((id, index) => selfies(id, Array.from({ length: counts[index] }, () => image(date)))),
+      ids.map((id, index) => selfies(id, Array.from({ length: cases[index].count }, () => image(date)))),
     ),
   );
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await result.blob.arrayBuffer());
   const sheet = workbook.worksheets[0];
   const columns = new Map<string, number>();
-  sheet.getRow(1).eachCell((cell, col) => columns.set(cell.text, col));
+  sheet.getRow(2).eachCell((cell, col) => columns.set(cell.text, col));
   const color = (cell: ExcelJS.Cell) =>
     cell.fill && "fgColor" in cell.fill ? cell.fill.fgColor?.argb : undefined;
-  for (const [index, count] of counts.entries()) {
-    const row = sheet.getRow(index + 2);
+  const lastCol = columns.get("Remarks")!;
+  assert.equal(sheet.getCell(1, lastCol).master.address, "A1");
+  assert.equal(sheet.getCell(1, lastCol).border.right?.style, "thin");
+  assert.equal(sheet.getCell("A1").value, "Team A");
+  assert.equal(sheet.getCell("A1").font.bold, true);
+  assert.equal(sheet.getCell("A14").border?.top, undefined);
+  for (const [index, { calls, count, color: selfieColor }] of cases.entries()) {
+    const row = sheet.getRow(index + 3);
+    assert.equal(result.performanceRows[index].totalCalls, calls);
     assert.equal(result.performanceRows[index].selfies, count);
-    const selfieCell = row.getCell(columns.get("Selfies")!);
-    assert.equal(color(selfieCell), expectedColors[index]);
-    assert.notEqual(color(row.getCell(columns.get("Total")!)), "FFFFFF00");
-    assert.ok(selfieCell.border.left?.style);
+    for (const [header, col] of columns) {
+      const cell = row.getCell(col);
+      assert.equal(color(cell), header === "Selfies" ? selfieColor : "FFFFFFFF", header);
+      assert.equal(cell.border.left?.style, "thin", header);
+      assert.equal(cell.border.bottom?.style, "thin", header);
+    }
   }
 });
 
