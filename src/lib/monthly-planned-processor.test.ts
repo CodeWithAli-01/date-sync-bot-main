@@ -56,7 +56,7 @@ test("monthly report counts planned call variants and AM/PM shifts correctly", a
   assert.equal(sheet.getCell("H2").value, 1);
 });
 
-test("contact-point-only working days count toward the working averages without adding hours", async () => {
+test("contact-point-only days with zero elapsed time are excluded from working averages", async () => {
   const callLogFile = await makeWorkbook(
     [
       ["Emp ID", "Employee Name", "Date", "Start Time", "Event Type", "Meeting Type", "Shift"],
@@ -78,9 +78,9 @@ test("contact-point-only working days count toward the working averages without 
 
   assert.equal(row?.getCell(3).value, 3);
   assert.equal(row?.getCell(11).value, "9:15 AM");
-  assert.equal(row?.getCell(12).value, "2 hours 15 min");
-  assert.equal(row?.getCell(13).value, "0 hours 0 min");
-  assert.equal(row?.getCell(14).value, "2 hours 15 min");
+  assert.equal(row?.getCell(12).value, "4 hours 30 min");
+  assert.equal(row?.getCell(13).value, "");
+  assert.equal(row?.getCell(14).value, "4 hours 30 min");
 });
 
 test("monthly report aggregates employees across files and counts every face-to-face call", async () => {
@@ -105,7 +105,7 @@ test("monthly report aggregates employees across files and counts every face-to-
   assert.deepEqual(employee.dailyDetails.map((day) => day.morningMinutes), [240, 150]);
 });
 
-test("working averages use CP to last morning call and first to last evening call", async () => {
+test("working averages fall back to start times for logs without an End Time column", async () => {
   const file = await makeWorkbook([
     ["Emp ID", "Employee Name", "Date", "Start Time", "Event Type", "Meeting Type", "Shift"],
     ["123", "Ali", "2026-10-01", "8:00 AM", "Planned", "Contact Point", ""],
@@ -119,9 +119,9 @@ test("working averages use CP to last morning call and first to last evening cal
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await result.blob.arrayBuffer());
   const row = workbook.worksheets[0].getRow(2);
-  assert.equal(row.getCell(12).value, "2 hours 0 min");
-  assert.equal(row.getCell(13).value, "1 hour 45 min");
-  assert.equal(row.getCell(14).value, "3 hours 45 min");
+  assert.equal(row.getCell(12).value, "4 hours 0 min");
+  assert.equal(row.getCell(13).value, "3 hours 30 min");
+  assert.equal(row.getCell(14).value, "7 hours 30 min");
 });
 
 test("monthly call averages count two Saturdays as one day and keep activity-day calls", async () => {

@@ -134,7 +134,7 @@ interface CallLogColumns {
   teamCol?: number;
 }
 
-const LOW_CALL_COUNT_FILL = {
+const MEDIUM_SELFIE_COUNT_FILL = {
   type: "pattern",
   pattern: "solid",
   fgColor: { argb: "FFFFFF00" },
@@ -1912,13 +1912,12 @@ function formatDailyTable(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
       continue;
     }
     const selfieCount = parseSelfieCountFromCell(selfieText);
-    const totalCalls = row.getCell(columns.totalCol).value;
     if (isEmployee && selfieCount === 0) {
       selfieCell.fill = ZERO_SELFIE_COUNT_FILL;
-    } else if ((selfieCount ?? 0) < 5) {
+    } else if ((selfieCount ?? 0) <= 5) {
       selfieCell.fill = LOW_SELFIE_COUNT_FILL;
-    } else if (typeof totalCalls === "number" && totalCalls < 12) {
-      selfieCell.fill = LOW_CALL_COUNT_FILL;
+    } else if (selfieCount !== undefined && selfieCount <= 12) {
+      selfieCell.fill = MEDIUM_SELFIE_COUNT_FILL;
     }
   }
 }

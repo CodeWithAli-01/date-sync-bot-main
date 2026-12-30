@@ -11,6 +11,7 @@ const header = [
   "Event Type",
   "Meeting Type",
   "Shift",
+  "End Time",
 ];
 const cp = (day: number, time: unknown) => [
   "1031",
@@ -69,7 +70,7 @@ test("text, Excel numeric and Excel Date times produce the same CP average", asy
   }
 });
 
-test("working averages drop seconds from the final durations", async () => {
+test("working averages round the final durations to the nearest minute", async () => {
   const { row } = await run([
     cp(1, "08:00:10"),
     call(1, "12:00:20"),
@@ -80,7 +81,7 @@ test("working averages drop seconds from the final durations", async () => {
     call(2, "16:00:30", "Evening"),
     call(2, "18:00:20", "Evening"),
   ]);
-  assert.equal(row.getCell(12).value, "3 hours 59 min");
+  assert.equal(row.getCell(12).value, "4 hours 0 min");
   assert.equal(row.getCell(13).value, "2 hours 0 min");
   assert.equal(row.getCell(14).value, "6 hours 0 min");
 });
@@ -148,7 +149,7 @@ test("Excel numeric, Date and text times agree in daily details and monthly aver
   }
 });
 
-test("working averages use the call-average denominator when shifts or times are missing", async () => {
+test("working averages skip days with no elapsed time for the shift", async () => {
   const { row } = await run([
     cp(1, "08:00:10"),
     call(1, "12:00:20"),
@@ -156,12 +157,12 @@ test("working averages use the call-average denominator when shifts or times are
     call(3, "11:00:00"),
     call(4, "16:00:00", "Evening"),
   ]);
-  assert.equal(row.getCell(12).value, "1 hour 0 min");
-  assert.equal(row.getCell(13).value, "0 hours 0 min");
-  assert.equal(row.getCell(14).value, "1 hour 0 min");
+  assert.equal(row.getCell(12).value, "4 hours 0 min");
+  assert.equal(row.getCell(13).value, "");
+  assert.equal(row.getCell(14).value, "4 hours 0 min");
 });
 
-test("working averages use the CP and call windows and the same calendar rules as call averages", async () => {
+test("call averages retain calendar rules when working averages use recorded shift times", async () => {
   const activities = [
     [9, "Traning"],
     [10, "Dinner"],
@@ -191,7 +192,24 @@ test("working averages use the CP and call windows and the same calendar rules a
 
   // June 5, 8, and 15 count as full days. Saturdays June 6 and 13 count as half days.
   assert.equal(row.getCell(10).value, 1);
-  assert.equal(row.getCell(12).value, "1 hour 5 min");
-  assert.equal(row.getCell(13).value, "0 hours 43 min");
-  assert.equal(row.getCell(14).value, "1 hour 48 min");
+  assert.equal(row.getCell(12).value, "4 hours 20 min");
+  assert.equal(row.getCell(13).value, "2 hours 55 min");
+  assert.equal(row.getCell(14).value, "7 hours 15 min");
+});
+
+test("each shift averages its first start to latest end and the total rounds after summing", async () => {
+  const activity = call(6, "10:00:00");
+  activity[5] = "Training";
+  const { row, result } = await run([
+    cp(5, "09:00:00"),
+    [...call(5, "11:45:00"), "12:00:20"],
+    [...call(5, "16:00:00", "Evening"), "17:00:20"],
+    [...call(5, "16:55:00", "Evening"), "16:57:00"],
+    [...activity, "11:00:20"],
+  ]);
+
+  assert.deepEqual([12, 13, 14].map((col) => row.getCell(col).value), [
+    "2 hours 0 min", "1 hour 0 min", "3 hours 1 min",
+  ]);
+  assert.equal(result.performanceRows[0].dailyDetails[0].morningMinutes, 165);
 });
