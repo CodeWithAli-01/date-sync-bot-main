@@ -146,6 +146,12 @@ const LOW_SELFIE_COUNT_FILL = {
   fgColor: { argb: "FFFFC000" },
 } satisfies ExcelJS.Fill;
 
+const ZERO_SELFIE_COUNT_FILL = {
+  type: "pattern",
+  pattern: "solid",
+  fgColor: { argb: "FFFF0000" },
+} satisfies ExcelJS.Fill;
+
 const WHITE_FILL = {
   type: "pattern",
   pattern: "solid",
@@ -575,7 +581,7 @@ function processDailySheet(
     const performanceSelfies =
       match.selfies ??
       (outputColumns.selfieCol
-        ? parseSelfieCountFromCell(cellText(row.getCell(outputColumns.selfieCol)))
+        ? (parseSelfieCountFromCell(cellText(row.getCell(outputColumns.selfieCol))) ?? 0)
         : 0);
     const morningMinutes = dailyShiftMinutes(
       match.morningCpMinutes,
@@ -1905,8 +1911,11 @@ function formatDailyTable(sheet: ExcelJS.Worksheet, columns: DailyColumns) {
     ) {
       continue;
     }
+    const selfieCount = parseSelfieCountFromCell(selfieText);
     const totalCalls = row.getCell(columns.totalCol).value;
-    if (parseSelfieCountFromCell(selfieText) < 5) {
+    if (isEmployee && selfieCount === 0) {
+      selfieCell.fill = ZERO_SELFIE_COUNT_FILL;
+    } else if ((selfieCount ?? 0) < 5) {
       selfieCell.fill = LOW_SELFIE_COUNT_FILL;
     } else if (typeof totalCalls === "number" && totalCalls < 12) {
       selfieCell.fill = LOW_CALL_COUNT_FILL;
@@ -1951,9 +1960,9 @@ function formatSelfieText(count: number): string {
   return `${count} selfies with locations`;
 }
 
-function parseSelfieCountFromCell(value: string): number {
+function parseSelfieCountFromCell(value: string): number | undefined {
   const match = value.match(/\b(\d+)\s*selfies?\b/i);
-  return match ? Number(match[1]) : 0;
+  return match ? Number(match[1]) : undefined;
 }
 
 function cloneStyle(style: Partial<ExcelJS.Style>): Partial<ExcelJS.Style> {

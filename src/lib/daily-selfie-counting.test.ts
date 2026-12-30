@@ -61,14 +61,18 @@ async function outputSelfies(blob: Blob, sheetName = "Team A") {
 
 test("Daily Report preserves template designations, unbolds metrics and keeps selfie highlights", async () => {
   const cases = [
-    { calls: 1, count: 0, color: "FFFFC000" },
+    { calls: 1, count: 0, color: "FFFF0000" },
+    { calls: 12, count: 0, color: "FFFF0000" },
+    { calls: 1, count: 1, color: "FFFFC000" },
     { calls: 11, count: 4, color: "FFFFC000" },
     { calls: 12, count: 4, color: "FFFFC000" },
     { calls: 11, count: 5, color: "FFFFFF00" },
     { calls: 11, count: 13, color: "FFFFFF00" },
     { calls: 12, count: 5, color: "FFFFFFFF" },
     { calls: 0, count: 0, remark: "SICK LEAVE", color: "FFFFFFFF" },
+    { calls: 0, count: 0, remark: "Team Meeting", color: "FFFFFFFF" },
     { calls: 1, count: 5, remark: "Team Meeting", color: "FFFFFFFF" },
+    { calls: 0, count: 0, remark: "Training", color: "FFFFFFFF" },
     { calls: 0, count: 4, remark: "Training", color: "FFFFFFFF" },
   ];
   const ids = cases.map((_, index) => String(3885 + index));
@@ -94,7 +98,8 @@ test("Daily Report preserves template designations, unbolds metrics and keeps se
     row.font = { bold: role !== "MIO", name: "Cambria", size: 11 };
     row.getCell(4).font = { ...row.font, italic: true };
   }
-  sampleSheet.getCell("A14").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF66" } };
+  const outsideReport = sampleSheet.getCell(cases.length + 5, 1);
+  outsideReport.fill = solid("FFFFFF66");
 
   const result = await processDailyReport(
     await logs(cases.flatMap(({ calls, remark }, index) => {
@@ -127,7 +132,7 @@ test("Daily Report preserves template designations, unbolds metrics and keeps se
   assert.equal(sheet.getCell("C3").master.address, "A3");
   assert.equal(color(sheet.getCell("A3")), "FFDAEEF3");
   assert.equal(sheet.getCell("A3").font.bold, true);
-  assert.equal(sheet.getCell("A14").border?.top, undefined);
+  assert.equal(sheet.getCell(outsideReport.address).border?.top, undefined);
   for (const [index, { calls, count, color: selfieColor }] of cases.entries()) {
     const row = sheet.getRow(index + 4);
     const role = roles[index % roles.length];
